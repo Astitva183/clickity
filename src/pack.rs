@@ -38,8 +38,10 @@ impl Pack {
     pub fn pick(&self, key: u8, pressed: bool, random: usize) -> Option<u16> {
         let table = if pressed { &self.down } else { &self.up };
         let mut list = &table[key as usize];
-        if list.is_empty() && pressed {
-            list = &table[30]; // a key the pack does not define sounds like "A"
+        // A key the pack does not define sounds like "A" — but mouse buttons
+        // stay silent unless the pack defines them (mouse packs are separate).
+        if list.is_empty() && pressed && key < keys::MOUSE_LEFT {
+            list = &table[30];
         }
         (!list.is_empty()).then(|| list[random % list.len()])
     }
@@ -52,6 +54,16 @@ impl Pack {
     #[cfg_attr(windows, allow(dead_code))]
     pub fn defined_keys(&self) -> usize {
         self.down.iter().filter(|l| !l.is_empty()).count()
+    }
+
+    pub fn defines_keyboard(&self) -> bool {
+        let end = keys::MOUSE_LEFT as usize;
+        self.down[..end].iter().chain(&self.up[..end]).any(|l| !l.is_empty())
+    }
+
+    pub fn defines_mouse(&self) -> bool {
+        let range = keys::MOUSE_LEFT as usize..=keys::MOUSE_MIDDLE as usize;
+        self.down[range.clone()].iter().chain(&self.up[range]).any(|l| !l.is_empty())
     }
 }
 

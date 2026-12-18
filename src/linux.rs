@@ -1,4 +1,4 @@
-//! Linux front end: reads keyboards from /dev/input (works on X11 and Wayland).
+//! Linux front end: reads keyboards and mice from /dev/input (works on X11 and Wayland).
 //! Everything sleeps in poll() until a key is pressed or a device is plugged in.
 
 use crate::audio::{self, Msg, VOLUME};
@@ -10,7 +10,17 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{atomic::Ordering, mpsc::Sender, Arc};
 use std::time::Duration;
 
-const USAGE: &str = "usage: clickity PACK.zip [--volume 0-200] [--demo | --check]";
+const USAGE: &str = "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
+
+/// evdev button codes (BTN_LEFT/RIGHT/MIDDLE) → mouse slots.
+fn mouse_button(code: u16) -> Option<u8> {
+    Some(match code {
+        0x110 => keys::MOUSE_LEFT,
+        0x111 => keys::MOUSE_RIGHT,
+        0x112 => keys::MOUSE_MIDDLE,
+        _ => return None,
+    })
+}
 
 fn scancode(code: u16) -> Option<u8> {
     const E: u8 = 128;
@@ -33,7 +43,16 @@ fn is_keyboard(file: &File) -> bool {
     ok && bits[30 / 8] & (1 << (30 % 8)) != 0
 }
 
-fn keyboards() -> (Vec<File>, bool) {
+/// A device counts as a mouse if it has a left button (BTN_LEFT, 0x110).
+fn is_mouse(file: &File) -> bool {
+    let mut bits = [0u8; 96];
+    // EVIOCGBIT(EV_KEY, 96)
+    let request = (2u64 << 30) | (96 << 16) | ((b'E' as u64) << 8) | 0x21;
+    let ok = unsafe { libc::ioctl(file.as_raw_fd(), request as _, bits.as_mut_ptr()) } >= 0;
+    ok && bits[0x110 / 8] & (1 << (0x110 % 8)) != 0
+}
+
+fn devices() -> (Vec<File>, bool) {
     let mut found = Vec::new();
     let mut denied = false;
     for entry in std::fs::read_dir("/dev/input").into_iter().flatten().flatten() {
@@ -41,7 +60,7 @@ fn keyboards() -> (Vec<File>, bool) {
             continue;
         }
         match OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK).open(entry.path()) {
-            Ok(f) if is_keyboard(&f) => found.push(f),
+            Ok(f) if is_keyboard(&f) || is_mouse(&f) => found.push(f),
             Ok(_) => {}
             Err(e) => denied |= e.kind() == std::io::ErrorKind::PermissionDenied,
         }
@@ -53,13 +72,13 @@ fn listen(tx: Sender<Msg>) {
     let watch = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     unsafe { libc::inotify_add_watch(watch, c"/dev/input".as_ptr(), libc::IN_CREATE | libc::IN_ATTRIB) };
     loop {
-        let (mut devices, denied) = keyboards();
+        let (mut devices, denied) = devices();
         if devices.is_empty() {
             if denied {
                 eprintln!("No permission to read the keyboard. Run:  sudo usermod -aG input $USER  then log out and in.");
                 std::process::exit(1);
             }
-            eprintln!("waiting for a keyboard...");
+            eprintln!("waiting for a keyboard or mouse...");
         }
         let mut fds: Vec<libc::pollfd> = devices.iter().map(|d| d.as_raw_fd()).chain([watch])
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
@@ -86,9 +105,9 @@ fn listen(tx: Sender<Msg>) {
                 let Ok(n) = device.read(&mut buf) else { continue };
                 for chunk in buf[..n].chunks_exact(SIZE) {
                     let ev: libc::input_event = unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast()) };
-                    // type 1 = key; value 1 = press, 0 = release, 2 = auto-repeat (ignored)
+                    // type 1 = key/button; value 1 = press, 0 = release, 2 = auto-repeat (ignored)
                     if ev.type_ == 1 && ev.value < 2 {
-                        if let Some(key) = scancode(ev.code) {
+                        if let Some(key) = mouse_button(ev.code).or_else(|| scancode(ev.code)) {
                             let _ = tx.send(Msg::Key { key, pressed: ev.value == 1 });
                         }
                     }
@@ -100,9 +119,10 @@ fn listen(tx: Sender<Msg>) {
 
 pub fn run() {
     let mut args = std::env::args_os().skip(1);
-    let (mut path, mut demo, mut check) = (None, false, false);
+    let (mut path, mut demo, mut check, mut mouse_path) = (None, false, false, None);
     while let Some(a) = args.next() {
         match a.to_str() {
+            Some("--mouse") => mouse_path = args.next(),
             Some("--volume") => {
                 let v = args.next().and_then(|v| v.to_str()?.parse::<u32>().ok());
                 VOLUME.store(v.unwrap_or(70).min(200), Ordering::Relaxed);
@@ -132,7 +152,19 @@ pub fn run() {
         libc::malloc_trim(0);
     }
     let tx = audio::start();
-    let _ = tx.send(Msg::Load(pack));
+    if pack.defines_mouse() && !pack.defines_keyboard() {
+        let _ = tx.send(Msg::LoadMouse(pack));
+    } else {
+        let _ = tx.send(Msg::LoadKb(pack));
+    }
+    if let Some(mpath) = &mouse_path {
+        match pack::load(mpath.as_ref()) {
+            Ok(mp) => {
+                let _ = tx.send(Msg::LoadMouse(Arc::new(mp)));
+            }
+            Err(e) => eprintln!("error: {e}"),
+        }
+    }
     if demo {
         for name in ["KeyH", "KeyE", "KeyL", "KeyL", "KeyO", "Space", "Enter"] {
             let key = keys::from_name(name).unwrap();

@@ -5,6 +5,12 @@
 pub const SLOTS: usize = 256;
 const E: u8 = 128;
 
+/// Mouse buttons live above every scan code a pack can name, so they never
+/// collide with a key (250–252 are extended scan codes no pack defines).
+pub const MOUSE_LEFT: u8 = 250;
+pub const MOUSE_RIGHT: u8 = 251;
+pub const MOUSE_MIDDLE: u8 = 252;
+
 /// Mechvibes 2 / V1 packs use iohook key codes.
 pub fn from_iohook(code: u32) -> Option<u8> {
     let low = (code & 0xff) as u8;
@@ -20,6 +26,12 @@ pub fn from_iohook(code: u32) -> Option<u8> {
 
 /// Mechvibes 3 packs use browser `KeyboardEvent.code` names.
 pub fn from_name(name: &str) -> Option<u8> {
+    match name {
+        "MouseLeft" => return Some(MOUSE_LEFT),
+        "MouseRight" => return Some(MOUSE_RIGHT),
+        "MouseMiddle" => return Some(MOUSE_MIDDLE),
+        _ => {}
+    }
     const ROWS: &[(u8, &[&str])] = &[
         (1, &["Escape", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6", "Digit7", "Digit8", "Digit9", "Digit0", "Minus", "Equal", "Backspace", "Tab"]),
         (16, &["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP", "BracketLeft", "BracketRight", "Enter", "ControlLeft"]),

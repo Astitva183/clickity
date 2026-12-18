@@ -25,6 +25,49 @@ fn key_codes_agree() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn release_versions_compare() {
+    use crate::win::{is_newer, parse_release_json};
+    assert!(is_newer("1.0.1", "1.0.0"));
+    assert!(is_newer("2", "1.9.9"));
+    assert!(is_newer("1.10.0", "1.9.0"));
+    assert!(!is_newer("1.0.0", "1.0.0"));
+    assert!(!is_newer("0.9.9", "1.0.0"));
+    let body = r#"{"tag_name":"v1.2.3","html_url":"https://example.com/r"}"#;
+    assert_eq!(parse_release_json(body), Some(("1.2.3".into(), "https://example.com/r".into())));
+    assert_eq!(parse_release_json("{}"), None);
+}
+
+#[cfg(windows)]
+#[test]
+fn checked_ago_reads() {
+    use crate::ui::checked_ago;
+    assert_eq!(checked_ago(100, 130), "just now");
+    assert_eq!(checked_ago(100, 160), "1 minute ago");
+    assert_eq!(checked_ago(100, 100 + 5 * 60), "5 minutes ago");
+    assert_eq!(checked_ago(100, 100 + 7 * 3600), "7 hours ago");
+    assert_eq!(checked_ago(100, 100 + 3 * 86_400), "3 days ago");
+}
+
+#[test]
+fn mouse_packs_load_and_pick() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+    let gpro = pack::load(&dir.join("G-PRO-Mouse.zip")).unwrap();
+    assert!(gpro.pick(crate::keys::MOUSE_LEFT, true, 0).is_some());
+    assert!(gpro.pick(crate::keys::MOUSE_RIGHT, true, 0).is_some());
+    assert!(gpro.pick(crate::keys::MOUSE_MIDDLE, true, 0).is_some());
+    assert!(gpro.pick(crate::keys::MOUSE_LEFT, false, 0).is_none(), "no release sound in this pack");
+    assert!(gpro.pick(30, true, 0).is_none(), "mouse pack: keyboard stays silent");
+    let soft = pack::load(&dir.join("soft-click.zip")).unwrap();
+    assert!(soft.pick(crate::keys::MOUSE_MIDDLE, true, 0).is_some());
+    assert!(gpro.defines_mouse() && !gpro.defines_keyboard());
+    let kb = pack::load(&dir.join("Creamy-Thock.zip")).unwrap();
+    assert!(kb.defines_keyboard() && !kb.defines_mouse());
+    assert!(kb.pick(crate::keys::MOUSE_LEFT, true, 0).is_none(), "keyboard pack: clicks stay silent");
+    assert!(kb.pick(30, true, 0).is_some(), "KeyA still sounds");
+}
+
 #[test]
 fn bad_input_is_an_error() {
     let f = std::env::temp_dir().join("keythock-bad.zip");

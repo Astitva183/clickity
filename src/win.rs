@@ -2,15 +2,16 @@
 //! The hook also sees keys Windows keeps for itself, such as Tab in Alt+Tab.
 
 use crate::audio::{self, Msg, VOLUME};
-use crate::{pack, ui};
+use crate::{keys, pack, ui};
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc::Sender, Arc, OnceLock};
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
@@ -19,14 +20,25 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 const CLASS: &str = "keythock-window";
 const WM_TRAY: u32 = WM_APP + 1;
-const WM_RELOAD: u32 = WM_APP + 2;
 pub const WM_CHOOSE: u32 = WM_APP + 3;
 const WM_SHOW: u32 = WM_APP + 4;
+pub const WM_TOGGLE_MUTE: u32 = WM_APP + 5;
+pub const WM_TOGGLE_STARTUP: u32 = WM_APP + 6;
+pub const WM_VOLUME: u32 = WM_APP + 7; // wparam carries the percent
+pub const WM_TOGGLE_AUTO_UPDATE: u32 = WM_APP + 8;
+pub const WM_CHECK_UPDATE: u32 = WM_APP + 9;
+pub const WM_CHOOSE_MOUSE: u32 = WM_APP + 11;
+const WM_UPDATE_RESULT: u32 = WM_APP + 10; // wparam: 0 failed, 1 current, 2 available; lparam: Box<String> "version\nurl"
 const ID_WINDOW: usize = 5;
+const DAY_SECS: u64 = 86_400;
+const RELEASES_API: &str = "/repos/frypan05/clickity/releases/latest";
 
 static KEYS: OnceLock<Sender<Msg>> = OnceLock::new();
 static MUTED: AtomicBool = AtomicBool::new(false);
+static CHECKING: AtomicBool = AtomicBool::new(false);
+static AUTO_UPDATE: AtomicBool = AtomicBool::new(true);
 const ID_OPEN: usize = 1;
+const ID_OPEN_MOUSE: usize = 6;
 const ID_MUTE: usize = 2;
 const ID_STARTUP: usize = 3;
 const ID_QUIT: usize = 4;
@@ -37,33 +49,166 @@ struct App {
     tx: Sender<Msg>,
     pack_path: Option<PathBuf>,
     pack_name: String,
+    mouse_pack_path: Option<PathBuf>,
+    mouse_pack_name: String,
     taskbar_created: u32,
+    last_check: u64, // unix seconds; 0 = never checked
+    auto_update: bool,
+    update_version: String, // empty unless a newer release is known
+    update_url: String,
 }
 
 pub fn wide(s: impl AsRef<OsStr>) -> Vec<u16> {
     s.as_ref().encode_wide().chain([0]).collect()
 }
 
-fn settings_file() -> PathBuf {
-    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_default();
-    base.join("keythock").join("settings.txt")
+fn now_unix() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
-fn read_settings() -> (Option<PathBuf>, u32) {
-    let text = std::fs::read_to_string(settings_file()).unwrap_or_default();
-    let mut lines = text.lines();
-    let path = lines.next().filter(|l| !l.is_empty()).map(PathBuf::from);
-    let volume = lines.next().and_then(|l| l.parse().ok()).unwrap_or(70);
-    (path, volume)
+fn check_is_due(last_check: u64) -> bool {
+    last_check == 0 || now_unix().saturating_sub(last_check) >= DAY_SECS
 }
 
-fn write_settings(path: Option<&Path>) {
-    let file = settings_file();
-    if let Some(dir) = file.parent() {
-        let _ = std::fs::create_dir_all(dir);
+/// Pushes the tray-owned state into the settings window.
+unsafe fn sync_ui(app: *const App) {
+    ui::sync(
+        MUTED.load(Ordering::Relaxed),
+        starts_with_windows(),
+        VOLUME.load(Ordering::Relaxed),
+        (*app).auto_update,
+        (*app).last_check,
+    );
+}
+
+/// Parses the GitHub latest-release JSON into (version without the leading
+/// "v", release page URL).
+pub(crate) fn parse_release_json(body: &str) -> Option<(String, String)> {
+    let value: serde_json::Value = serde_json::from_str(body).ok()?;
+    let tag = value.get("tag_name")?.as_str()?;
+    let url = value.get("html_url")?.as_str()?;
+    Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), url.to_string()))
+}
+
+/// True when `remote` is a strictly newer dotted version than `local`.
+pub(crate) fn is_newer(remote: &str, local: &str) -> bool {
+    let num = |s: &str| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0);
+    let mut remote = remote.split('.').map(num);
+    let mut local = local.split('.').map(num);
+    loop {
+        match (remote.next(), local.next()) {
+            (Some(r), Some(l)) if r != l => return r > l,
+            (Some(_), Some(_)) => {}
+            (Some(r), None) => return r > 0,
+            _ => return false,
+        }
     }
-    let path = path.and_then(Path::to_str).unwrap_or("");
-    let _ = std::fs::write(file, format!("{path}\n{}\n", VOLUME.load(Ordering::Relaxed)));
+}
+
+/// One WinHTTP GET of the latest-release JSON. No new dependency, and it
+/// runs on its own thread so typing never waits on the network.
+unsafe fn fetch_latest_release() -> Option<(String, String)> {
+    use windows_sys::Win32::Networking::WinHttp::*;
+    let agent = wide(&format!("Clickity/{}", env!("CARGO_PKG_VERSION")));
+    let session = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);
+    if session.is_null() {
+        return None;
+    }
+    WinHttpSetTimeouts(session, 5_000, 5_000, 5_000, 10_000);
+    let server = wide("api.github.com");
+    let connect = WinHttpConnect(session, server.as_ptr(), 443, 0);
+    if connect.is_null() {
+        WinHttpCloseHandle(session);
+        return None;
+    }
+    let verb = wide("GET");
+    let path = wide(RELEASES_API);
+    let request = WinHttpOpenRequest(connect, verb.as_ptr(), path.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE);
+    if request.is_null() {
+        WinHttpCloseHandle(connect);
+        WinHttpCloseHandle(session);
+        return None;
+    }
+    let headers = wide("Accept: application/vnd.github+json\r\n");
+    let sent = WinHttpSendRequest(request, headers.as_ptr(), u32::MAX, null(), 0, 0, 0);
+    let received = sent != 0 && WinHttpReceiveResponse(request, null_mut()) != 0;
+    let mut body: Vec<u8> = Vec::new();
+    if received {
+        let mut buffer = [0u8; 4096];
+        loop {
+            let mut read: u32 = 0;
+            if WinHttpReadData(request, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut read) == 0 || read == 0 {
+                break;
+            }
+            body.extend_from_slice(&buffer[..read as usize]);
+        }
+    }
+    WinHttpCloseHandle(request);
+    WinHttpCloseHandle(connect);
+    WinHttpCloseHandle(session);
+    if !received {
+        return None;
+    }
+    parse_release_json(&String::from_utf8_lossy(&body))
+}
+
+/// Runs one check on a thread and posts WM_UPDATE_RESULT back to the
+/// hidden owner window, which owns all state and persistence.
+fn spawn_update_check(window: HWND) {
+    if CHECKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let window = window as usize; // HWND is not Send; it is only posted to
+    std::thread::spawn(move || {
+        let window = window as HWND;
+        let (code, payload) = match unsafe { fetch_latest_release() } {
+            Some((version, url)) if is_newer(&version, env!("CARGO_PKG_VERSION")) => (2usize, format!("{version}\n{url}")),
+            Some(_) => (1usize, String::new()),
+            None => (0usize, String::new()),
+        };
+        let boxed = Box::new(payload);
+        let lparam = Box::into_raw(boxed) as LPARAM;
+        unsafe {
+            PostMessageW(window, WM_UPDATE_RESULT, code as WPARAM, lparam);
+        }
+        CHECKING.store(false, Ordering::Relaxed);
+    });
+}
+
+/// Nothing persists between runs, so the daily cadence is kept by this
+/// thread: it wakes once a day and asks for a check while auto-update
+/// is on. The startup check covers the first day of each run.
+fn spawn_daily_poller(window: HWND) {
+    let window = window as usize;
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(DAY_SECS));
+        if AUTO_UPDATE.load(Ordering::Relaxed) {
+            unsafe {
+                PostMessageW(window as HWND, WM_CHECK_UPDATE, 0, 0);
+            }
+        }
+    });
+}
+
+unsafe fn balloon(window: HWND, text: &str) {
+    let mut data: NOTIFYICONDATAW = std::mem::zeroed();
+    data.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = window;
+    data.uID = 1;
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
+    data.uCallbackMessage = WM_TRAY;
+    data.hIcon = app_icon();
+    let title: Vec<u16> = "Clickity update available".encode_utf16().chain([0]).collect();
+    for (d, s) in data.szInfoTitle.iter_mut().zip(title.iter().take(63)) {
+        *d = *s;
+    }
+    for (d, s) in data.szInfo.iter_mut().zip(text.encode_utf16().take(255)) {
+        *d = s;
+    }
+    Shell_NotifyIconW(NIM_MODIFY, &data);
 }
 
 unsafe fn message(text: &str) {
@@ -72,15 +217,38 @@ unsafe fn message(text: &str) {
 
 // Dialogs run a nested message loop that re-enters window_proc, so these take a
 // raw pointer and never hold a reference to App across a dialog.
-unsafe fn load(app: *mut App, path: PathBuf) -> bool {
+unsafe fn install(app: *mut App, p: pack::Pack, path: PathBuf, mouse: bool) -> bool {
+    if mouse {
+        (*app).mouse_pack_name = p.name.clone();
+        let _ = (*app).tx.send(Msg::LoadMouse(Arc::new(p)));
+        (*app).mouse_pack_path = Some(path.clone());
+        ui::set_mouse_pack(&(*app).mouse_pack_name, Some(&path));
+    } else {
+        (*app).pack_name = p.name.clone();
+        let _ = (*app).tx.send(Msg::LoadKb(Arc::new(p)));
+        (*app).pack_path = Some(path.clone());
+        ui::set_keyboard_pack(&(*app).pack_name, Some(&path));
+    }
+    true
+}
+
+/// Loads a pack into the slot the user chose it for.
+unsafe fn load_as(app: *mut App, path: PathBuf, mouse: bool) -> bool {
+    match pack::load(&path) {
+        Ok(p) => install(app, p, path, mouse),
+        Err(e) => {
+            message(&format!("Could not load {}\n\n{e}", path.display()));
+            false
+        }
+    }
+}
+
+/// Loads a pack into whichever slot its definitions belong to.
+unsafe fn load_auto(app: *mut App, path: PathBuf) -> bool {
     match pack::load(&path) {
         Ok(p) => {
-            (*app).pack_name = p.name.clone();
-            let _ = (*app).tx.send(Msg::Load(Arc::new(p)));
-            write_settings(Some(&path));
-            (*app).pack_path = Some(path);
-            ui::set_pack(&(*app).pack_name);
-            true
+            let mouse = p.defines_mouse() && !p.defines_keyboard();
+            install(app, p, path, mouse)
         }
         Err(e) => {
             message(&format!("Could not load {}\n\n{e}", path.display()));
@@ -133,8 +301,18 @@ unsafe fn tray(window: HWND, app: &App, action: u32) {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = WM_TRAY;
     data.hIcon = app_icon();
-    let name = if app.pack_name.is_empty() { "no sound pack" } else { &app.pack_name };
-    let tip = format!("Clickity - {name}{}", if MUTED.load(Ordering::Relaxed) { " (muted)" } else { "" });
+    let name: &str = if !app.pack_name.is_empty() {
+        &app.pack_name
+    } else if !app.mouse_pack_name.is_empty() {
+        &app.mouse_pack_name
+    } else {
+        "no sound pack"
+    };
+    let tip = format!(
+        "Clickity - {name}{}{}",
+        if MUTED.load(Ordering::Relaxed) { " (muted)" } else { "" },
+        if app.update_version.is_empty() { "" } else { " (update available)" }
+    );
     for (d, s) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
         *d = s;
     }
@@ -151,7 +329,8 @@ unsafe fn menu(window: HWND, app: *mut App) {
         AppendMenuW(m, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr());
     };
     item(popup, ID_WINDOW, "Open Clickity", false);
-    item(popup, ID_OPEN, "Open sound pack (.zip)...", false);
+    item(popup, ID_OPEN, "Open keyboard pack (.zip)...", false);
+    item(popup, ID_OPEN_MOUSE, "Open mouse pack (.zip)...", false);
     item(popup, ID_MUTE, "Mute", MUTED.load(Ordering::Relaxed));
     let volumes = CreatePopupMenu();
     let current = VOLUME.load(Ordering::Relaxed);
@@ -170,7 +349,12 @@ unsafe fn menu(window: HWND, app: *mut App) {
     match chosen {
         ID_OPEN => {
             if let Some(path) = choose_zip(window) {
-                load(app, path);
+                load_as(app, path, false);
+            }
+        }
+        ID_OPEN_MOUSE => {
+            if let Some(path) = choose_zip(window) {
+                load_as(app, path, true);
             }
         }
         ID_MUTE => {
@@ -184,11 +368,10 @@ unsafe fn menu(window: HWND, app: *mut App) {
         }
         v if v >= ID_VOLUME => {
             VOLUME.store((v - ID_VOLUME) as u32, Ordering::Relaxed);
-            let path = (*app).pack_path.clone();
-            write_settings(path.as_deref());
         }
         _ => return,
     }
+    sync_ui(app);
     tray(window, &*app, NIM_MODIFY);
 }
 
@@ -232,6 +415,38 @@ unsafe fn key_event(k: &KBDLLHOOKSTRUCT) {
     }
 }
 
+unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code == HC_ACTION as i32 {
+        let (key, pressed) = match wparam as u32 {
+            WM_LBUTTONDOWN => (keys::MOUSE_LEFT, true),
+            WM_LBUTTONUP => (keys::MOUSE_LEFT, false),
+            WM_RBUTTONDOWN => (keys::MOUSE_RIGHT, true),
+            WM_RBUTTONUP => (keys::MOUSE_RIGHT, false),
+            WM_MBUTTONDOWN => (keys::MOUSE_MIDDLE, true),
+            WM_MBUTTONUP => (keys::MOUSE_MIDDLE, false),
+            _ => return CallNextHookEx(null_mut(), code, wparam, lparam),
+        };
+        if !MUTED.load(Ordering::Relaxed) {
+            if let Some(tx) = KEYS.get() {
+                let _ = tx.send(Msg::Key { key, pressed });
+            }
+        }
+    }
+    CallNextHookEx(null_mut(), code, wparam, lparam)
+}
+
+/// The mouse hook gets its own thread, like the keyboard hook.
+fn start_mouse_hook() {
+    std::thread::spawn(|| unsafe {
+        let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), GetModuleHandleW(null()), 0);
+        if hook.is_null() {
+            return;
+        }
+        let mut msg: MSG = std::mem::zeroed();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
+    });
+}
+
 /// The hook gets its own thread so that loading a pack never delays typing.
 fn start_keyboard_hook() {
     std::thread::spawn(|| unsafe {
@@ -252,13 +467,86 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
     match msg {
         WM_CHOOSE => {
             if let Some(path) = choose_zip(window) {
-                load(app, path);
+                load_as(app, path, false);
+                tray(window, &*app, NIM_MODIFY);
+            }
+            return 0;
+        }
+        WM_CHOOSE_MOUSE => {
+            if let Some(path) = choose_zip(window) {
+                load_as(app, path, true);
                 tray(window, &*app, NIM_MODIFY);
             }
             return 0;
         }
         WM_SHOW => {
+            sync_ui(app);
             ui::show(window);
+            return 0;
+        }
+        WM_TOGGLE_MUTE => {
+            MUTED.fetch_xor(true, Ordering::Relaxed);
+            sync_ui(app);
+            tray(window, &*app, NIM_MODIFY);
+            return 0;
+        }
+        WM_TOGGLE_STARTUP => {
+            set_start_with_windows(!starts_with_windows());
+            sync_ui(app);
+            return 0;
+        }
+        WM_VOLUME => {
+            VOLUME.store(wparam as u32, Ordering::Relaxed);
+            sync_ui(app);
+            return 0;
+        }
+        WM_TOGGLE_AUTO_UPDATE => {
+            (*app).auto_update = !(*app).auto_update;
+            AUTO_UPDATE.store((*app).auto_update, Ordering::Relaxed);
+            sync_ui(app);
+            if (*app).auto_update && check_is_due((*app).last_check) {
+                ui::set_update_checking();
+                spawn_update_check(window);
+            }
+            return 0;
+        }
+        WM_CHECK_UPDATE => {
+            ui::set_update_checking();
+            spawn_update_check(window);
+            return 0;
+        }
+        WM_UPDATE_RESULT => {
+            let payload = Box::from_raw(lparam as *mut String);
+            (*app).last_check = now_unix();
+            match wparam {
+                2 => {
+                    let mut parts = payload.splitn(2, '\n');
+                    let version = parts.next().unwrap_or_default().to_string();
+                    let url = parts.next().unwrap_or_default().to_string();
+                    let is_new = (*app).update_version != version;
+                    (*app).update_version = version.clone();
+                    (*app).update_url = url;
+                    ui::set_update(3, &(*app).update_version, &(*app).update_url, (*app).last_check);
+                    if is_new {
+                        balloon(window, &format!("Clickity {version} is ready. Open Clickity to download it."));
+                    }
+                    tray(window, &*app, NIM_MODIFY);
+                }
+                1 => {
+                    (*app).update_version.clear();
+                    (*app).update_url.clear();
+                    ui::set_update(2, "", "", (*app).last_check);
+                    tray(window, &*app, NIM_MODIFY);
+                }
+                _ => {
+                    let known = (*app).update_version.clone();
+                    if known.is_empty() {
+                        ui::set_update(4, "", "", (*app).last_check);
+                    } else {
+                        ui::set_update(3, &(*app).update_version, &(*app).update_url, (*app).last_check);
+                    }
+                }
+            }
             return 0;
         }
         WM_TRAY => {
@@ -267,11 +555,14 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
             }
             return 0;
         }
-        WM_RELOAD => {
-            if let (Some(path), _) = read_settings() {
-                load(app, path);
-                tray(window, &*app, NIM_MODIFY);
-            }
+        WM_COPYDATA => {
+            // A second instance sends its pack path this way: the sender
+            // blocks in SendMessage, so its buffer is valid during the call.
+            let data = &*(lparam as *const COPYDATASTRUCT);
+            let units = std::slice::from_raw_parts(data.lpData.cast::<u16>(), data.cbData as usize / 2);
+            let path = PathBuf::from(OsString::from_wide(units));
+            load_auto(app, path);
+            tray(window, &*app, NIM_MODIFY);
             return 0;
         }
         WM_DESTROY => {
@@ -297,9 +588,9 @@ pub fn run() {
             let other = FindWindowW(class.as_ptr(), null());
             match argument {
                 Some(path) if !other.is_null() => {
-                    VOLUME.store(read_settings().1, Ordering::Relaxed);
-                    write_settings(Some(&path));
-                    PostMessageW(other, WM_RELOAD, 0, 0);
+                    let units: Vec<u16> = path.as_os_str().encode_wide().collect();
+                    let data = COPYDATASTRUCT { dwData: 0, cbData: (units.len() * 2) as u32, lpData: units.as_ptr().cast_mut().cast::<std::ffi::c_void>() };
+                    let _ = SendMessageW(other, WM_COPYDATA, 0, &data as *const COPYDATASTRUCT as LPARAM);
                 }
                 _ => {
                     PostMessageW(other, WM_SHOW, 0, 0);
@@ -324,25 +615,39 @@ pub fn run() {
             return message("Could not create the window.");
         }
 
-        let (saved, volume) = read_settings();
-        VOLUME.store(volume.min(200), Ordering::Relaxed);
         let tx = audio::start();
         let _ = KEYS.set(tx.clone());
         let app = Box::into_raw(Box::new(App {
             tx,
-            pack_path: saved.clone(),
+            pack_path: None,
             pack_name: String::new(),
+            mouse_pack_path: None,
+            mouse_pack_name: String::new(),
             taskbar_created: RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()),
+            last_check: 0,
+            auto_update: true,
+            update_version: String::new(),
+            update_url: String::new(),
         }));
         SetWindowLongPtrW(window, GWLP_USERDATA, app as isize);
         tray(window, &*app, NIM_ADD);
 
+        sync_ui(app);
         ui::show(window);
-        if let Some(path) = argument.or(saved) {
-            load(app, path);
+        if let Some(path) = argument {
+            load_auto(app, path);
         }
         tray(window, &*app, NIM_MODIFY);
         start_keyboard_hook();
+        start_mouse_hook();
+
+        // One check per run at startup (nothing is persisted), then one
+        // a day from the poller thread while Clickity stays running.
+        if (*app).auto_update && check_is_due((*app).last_check) {
+            ui::set_update_checking();
+            spawn_update_check(window);
+        }
+        spawn_daily_poller(window);
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {

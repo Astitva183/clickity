@@ -2,13 +2,13 @@
 
 use crate::audio::{self, Msg, VOLUME};
 use crate::{keys, pack};
-use rdev::{grab, Event, EventType, Key};
+use rdev::{grab, Button, Event, EventType, Key};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: clickity PACK.zip [--volume 0-200] [--demo | --check]";
+const USAGE: &str = "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
 
 fn sound_key(key: Key) -> Option<u8> {
     let name = match key {
@@ -121,11 +121,21 @@ fn sound_key(key: Key) -> Option<u8> {
     keys::from_name(name)
 }
 
+fn mouse_button(button: Button) -> Option<u8> {
+    Some(match button {
+        Button::Left => keys::MOUSE_LEFT,
+        Button::Right => keys::MOUSE_RIGHT,
+        Button::Middle => keys::MOUSE_MIDDLE,
+        Button::Unknown(_) => return None,
+    })
+}
+
 pub fn run() {
     let mut args = std::env::args_os().skip(1);
-    let (mut path, mut demo, mut check) = (None, false, false);
+    let (mut path, mut demo, mut check, mut mouse_path) = (None, false, false, None);
     while let Some(arg) = args.next() {
         match arg.to_str() {
+            Some("--mouse") => mouse_path = args.next().map(PathBuf::from),
             Some("--volume") => {
                 let volume = args.next().and_then(|v| v.to_str()?.parse::<u32>().ok());
                 let Some(volume) = volume.filter(|v| *v <= 200) else {
@@ -165,7 +175,19 @@ pub fn run() {
     }
 
     let tx = audio::start();
-    let _ = tx.send(Msg::Load(pack));
+    if pack.defines_mouse() && !pack.defines_keyboard() {
+        let _ = tx.send(Msg::LoadMouse(pack));
+    } else {
+        let _ = tx.send(Msg::LoadKb(pack));
+    }
+    if let Some(mpath) = &mouse_path {
+        match pack::load(mpath) {
+            Ok(mp) => {
+                let _ = tx.send(Msg::LoadMouse(Arc::new(mp)));
+            }
+            Err(e) => eprintln!("error: {e}"),
+        }
+    }
     if demo {
         for name in ["KeyH", "KeyE", "KeyL", "KeyL", "KeyO", "Space", "Enter"] {
             let key = keys::from_name(name).unwrap();
@@ -179,16 +201,28 @@ pub fn run() {
     // `grab` needs an `Fn` callback, so the held-key flags use atomics instead of `&mut`.
     let held: [AtomicBool; 256] = std::array::from_fn(|_| AtomicBool::new(false));
     let callback = move |event: Event| -> Option<Event> {
-        let (key, pressed) = match &event.event_type {
-            EventType::KeyPress(key) => (*key, true),
-            EventType::KeyRelease(key) => (*key, false),
+        let (code, pressed) = match &event.event_type {
+            EventType::KeyPress(key) => match sound_key(*key) {
+                Some(code) => (code, true),
+                None => return Some(event),
+            },
+            EventType::KeyRelease(key) => match sound_key(*key) {
+                Some(code) => (code, false),
+                None => return Some(event),
+            },
+            EventType::ButtonPress(button) => match mouse_button(*button) {
+                Some(code) => (code, true),
+                None => return Some(event),
+            },
+            EventType::ButtonRelease(button) => match mouse_button(*button) {
+                Some(code) => (code, false),
+                None => return Some(event),
+            },
             _ => return Some(event),
         };
-        if let Some(code) = sound_key(key) {
-            let repeat = held[code as usize].swap(pressed, Ordering::Relaxed) && pressed;
-            if !repeat {
-                let _ = tx.send(Msg::Key { key: code, pressed });
-            }
+        let repeat = held[code as usize].swap(pressed, Ordering::Relaxed) && pressed;
+        if !repeat {
+            let _ = tx.send(Msg::Key { key: code, pressed });
         }
         Some(event)
     };
@@ -202,8 +236,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::sound_key;
-    use rdev::Key;
+    use super::{mouse_button, sound_key};
+    use rdev::{Button, Key};
 
     #[test]
     fn maps_standard_and_extended_keys() {
@@ -214,5 +248,13 @@ mod tests {
             crate::keys::from_name("NumpadEnter")
         );
         assert_eq!(sound_key(Key::UpArrow), crate::keys::from_name("ArrowUp"));
+    }
+
+    #[test]
+    fn maps_mouse_buttons() {
+        assert_eq!(mouse_button(Button::Left), Some(crate::keys::MOUSE_LEFT));
+        assert_eq!(mouse_button(Button::Right), Some(crate::keys::MOUSE_RIGHT));
+        assert_eq!(mouse_button(Button::Middle), Some(crate::keys::MOUSE_MIDDLE));
+        assert_eq!(mouse_button(Button::Unknown(8)), None);
     }
 }

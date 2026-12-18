@@ -36,7 +36,7 @@ Clickity supports keyboard packs in Mechvibes 2 (`single` and `multi`) and Mechv
 2. Open Clickity from the Start menu and choose your sound pack `.zip`.
 3. The tray icon (near the clock) has: open another pack, mute, volume, start with Windows, quit.
 
-The selected pack name is shown in the app. Settings are in `%APPDATA%\keythock\settings.txt`; keep the zip where it is so it can be loaded on the next start.
+The selected pack name and its location are shown in the app. Nothing is saved between runs: pass the pack path each time (or choose it in the app), and volume and update settings reset on restart.
 
 - SmartScreen may warn because the exe is unsigned ("More info" then "Run anyway").
 - Windows does not pass keys typed into "Run as administrator" windows to normal apps, so those are silent.
@@ -63,8 +63,9 @@ Or from a terminal:
 - Waits on the operating system for keys; nothing polls.
 - The audio stream pauses about 1.5 s after the last sound and closes after 30 s.
 - Only the audio that keys actually play is kept in memory (16-bit, mono when possible).
-- Only listens to the keyboard (Raw Input / evdev). Nothing is logged, saved or sent.
+- Only listens to the keyboard and mouse buttons (Raw Input / evdev / event tap). Nothing is logged, saved or sent.
 
 ## Pack formats
 Mechvibes 2 (`single` and `multi`, including `-up` release sounds and `{0-4}` random files)
-and Mechvibes 3. Keyboard packs only. Keys a pack does not define use the "A" sound.
+and Mechvibes 3. Keyboard packs, plus mouse packs (load a mouse pack such as G-PRO Mouse or
+Soft Click and clicks play its sounds instead; keys a keyboard pack does not define use the "A" sound).
