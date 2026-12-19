@@ -4,11 +4,14 @@
 mod audio;
 mod keys;
 mod pack;
+mod persist;
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "macos")]
+mod macos_ui;
 #[cfg(windows)]
 mod ui;
 #[cfg(windows)]

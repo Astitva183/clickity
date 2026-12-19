@@ -130,74 +130,10 @@ fn mouse_button(button: Button) -> Option<u8> {
     })
 }
 
-pub fn run() {
-    let mut args = std::env::args_os().skip(1);
-    let (mut path, mut demo, mut check, mut mouse_path) = (None, false, false, None);
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--mouse") => mouse_path = args.next().map(PathBuf::from),
-            Some("--volume") => {
-                let volume = args.next().and_then(|v| v.to_str()?.parse::<u32>().ok());
-                let Some(volume) = volume.filter(|v| *v <= 200) else {
-                    eprintln!("volume must be between 0 and 200");
-                    std::process::exit(2);
-                };
-                VOLUME.store(volume, Ordering::Relaxed);
-            }
-            Some("--demo") => demo = true,
-            Some("--check") => check = true,
-            Some("-h" | "--help") => return println!("{USAGE}"),
-            _ => path = Some(arg),
-        }
-    }
-
-    let Some(path) = path else {
-        eprintln!("{USAGE}");
-        std::process::exit(2);
-    };
-    let path = PathBuf::from(path);
-    let pack = match pack::load(&path) {
-        Ok(pack) => Arc::new(pack),
-        Err(error) => {
-            eprintln!("error: {error}");
-            std::process::exit(1);
-        }
-    };
-    println!(
-        "{}: {} keys, {} sounds, {} KB of audio in memory",
-        pack.name,
-        pack.defined_keys(),
-        pack.clips.len(),
-        pack.pcm_bytes() / 1024
-    );
-    if check {
-        return;
-    }
-
-    let tx = audio::start();
-    if pack.defines_mouse() && !pack.defines_keyboard() {
-        let _ = tx.send(Msg::LoadMouse(pack));
-    } else {
-        let _ = tx.send(Msg::LoadKb(pack));
-    }
-    if let Some(mpath) = &mouse_path {
-        match pack::load(mpath) {
-            Ok(mp) => {
-                let _ = tx.send(Msg::LoadMouse(Arc::new(mp)));
-            }
-            Err(e) => eprintln!("error: {e}"),
-        }
-    }
-    if demo {
-        for name in ["KeyH", "KeyE", "KeyL", "KeyL", "KeyO", "Space", "Enter"] {
-            let key = keys::from_name(name).unwrap();
-            for pressed in [true, false] {
-                let _ = tx.send(Msg::Key { key, pressed });
-                std::thread::sleep(Duration::from_millis(90));
-            }
-        }
-    }
-
+/// The event tap: blocks in `grab` (its own run loop) on the calling
+/// thread. On failure the UI stays open and the window's hint tells the
+/// user where to grant Accessibility, instead of dying with no window.
+fn grab_forever(tx: std::sync::mpsc::Sender<Msg>) {
     // `grab` needs an `Fn` callback, so the held-key flags use atomics instead of `&mut`.
     let held: [AtomicBool; 256] = std::array::from_fn(|_| AtomicBool::new(false));
     let callback = move |event: Event| -> Option<Event> {
@@ -221,17 +157,140 @@ pub fn run() {
             _ => return Some(event),
         };
         let repeat = held[code as usize].swap(pressed, Ordering::Relaxed) && pressed;
-        if !repeat {
+        if !repeat && !crate::macos_ui::MUTED.load(Ordering::Relaxed) {
             let _ = tx.send(Msg::Key { key: code, pressed });
         }
         Some(event)
     };
     if let Err(error) = grab(callback) {
         eprintln!(
-            "keyboard monitoring failed: {error:?}\nAllow the app that launched Clickity (such as Terminal) in System Settings > Privacy & Security > Accessibility, then run it again."
+            "keyboard monitoring failed: {error:?}\nAllow Clickity in System Settings > Privacy & Security > Accessibility, then restart it."
         );
-        std::process::exit(1);
+        loop {
+            std::thread::park();
+        }
     }
+}
+
+pub fn run() {
+    let mut args = std::env::args_os().skip(1);
+    let (mut path, mut demo, mut check, mut mouse_path) = (None::<PathBuf>, false, false, None::<PathBuf>);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--mouse") => mouse_path = args.next().map(PathBuf::from),
+            Some("--volume") => {
+                let volume = args.next().and_then(|v| v.to_str()?.parse::<u32>().ok());
+                let Some(volume) = volume.filter(|v| *v <= 200) else {
+                    eprintln!("volume must be between 0 and 200");
+                    std::process::exit(2);
+                };
+                VOLUME.store(volume, Ordering::Relaxed);
+            }
+            Some("--demo") => demo = true,
+            Some("--check") => check = true,
+            Some("-h" | "--help") => return println!("{USAGE}"),
+            _ => path = Some(PathBuf::from(arg)),
+        }
+    }
+
+    // `--check` only proves a pack loads (the old launcher used it); it
+    // never opens the UI and never overwrites the remembered pack.
+    if check {
+        let Some(path) = path.or_else(crate::persist::keyboard_pack) else {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        };
+        match pack::load(&path) {
+            Ok(pack) => println!(
+                "{}: {} keys, {} sounds, {} KB of audio in memory",
+                pack.name,
+                pack.defined_keys(),
+                pack.clips.len(),
+                pack.pcm_bytes() / 1024
+            ),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    // `--demo` keeps the old headless behaviour: play the demo, then listen.
+    if demo {
+        let Some(path) = path else {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        };
+        let pack = match pack::load(&path) {
+            Ok(pack) => Arc::new(pack),
+            Err(error) => {
+                eprintln!("error: {error}");
+                std::process::exit(1);
+            }
+        };
+        crate::persist::remember_keyboard(&path);
+        let tx = audio::start();
+        if pack.defines_mouse() && !pack.defines_keyboard() {
+            let _ = tx.send(Msg::LoadMouse(pack));
+        } else {
+            let _ = tx.send(Msg::LoadKb(pack));
+        }
+        for name in ["KeyH", "KeyE", "KeyL", "KeyL", "KeyO", "Space", "Enter"] {
+            let key = keys::from_name(name).unwrap();
+            for pressed in [true, false] {
+                let _ = tx.send(Msg::Key { key, pressed });
+                std::thread::sleep(Duration::from_millis(90));
+            }
+        }
+        grab_forever(tx);
+        return;
+    }
+
+    // Interactive run: the menu-bar item and the Clickity window. A pack
+    // passed on the command line wins; otherwise the pack chosen in an
+    // earlier run is reloaded, so quitting never loses the selection.
+    let tx = audio::start();
+    let mut keyboard: Option<(PathBuf, String)> = None;
+    let mut mouse: Option<(PathBuf, String)> = None;
+    let mut keyboard_error: Option<String> = None;
+
+    let initial = path.or_else(crate::persist::keyboard_pack);
+    if let Some(p) = initial {
+        match pack::load(&p) {
+            Ok(pack) => {
+                let name = pack.name.clone();
+                if pack.defines_mouse() && !pack.defines_keyboard() {
+                    crate::persist::remember_mouse(&p);
+                    mouse = Some((p, name));
+                    let _ = tx.send(Msg::LoadMouse(Arc::new(pack)));
+                } else {
+                    crate::persist::remember_keyboard(&p);
+                    keyboard = Some((p, name));
+                    let _ = tx.send(Msg::LoadKb(Arc::new(pack)));
+                }
+            }
+            Err(e) => keyboard_error = Some(format!("Could not load {}: {e}", p.display())),
+        }
+    }
+    if let Some(p) = mouse_path.or_else(crate::persist::mouse_pack) {
+        if mouse.is_none() {
+            match pack::load(&p) {
+                Ok(pack) => {
+                    let name = pack.name.clone();
+                    crate::persist::remember_mouse(&p);
+                    mouse = Some((p, name));
+                    let _ = tx.send(Msg::LoadMouse(Arc::new(pack)));
+                }
+                Err(e) => eprintln!("error loading mouse pack {}: {e}", p.display()),
+            }
+        }
+    }
+
+    // The tap runs on its own thread; the main thread runs AppKit.
+    let tap_tx = tx.clone();
+    std::thread::spawn(move || grab_forever(tap_tx));
+    crate::macos_ui::run_ui(tx, keyboard, keyboard_error, mouse);
 }
 
 #[cfg(test)]

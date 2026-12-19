@@ -133,6 +133,9 @@ pub fn run() {
             _ => path = Some(a),
         }
     }
+    // No pack on the command line: reuse the one chosen in an earlier run.
+    let path = path.or_else(|| crate::persist::keyboard_pack().map(|p| p.into_os_string()));
+    let mouse_path = mouse_path.or_else(|| crate::persist::mouse_pack().map(|p| p.into_os_string()));
     let Some(path) = path else { return eprintln!("{USAGE}") };
     let pack = match pack::load(path.as_ref()) {
         Ok(p) => Arc::new(p),
@@ -153,13 +156,16 @@ pub fn run() {
     }
     let tx = audio::start();
     if pack.defines_mouse() && !pack.defines_keyboard() {
+        crate::persist::remember_mouse(path.as_ref());
         let _ = tx.send(Msg::LoadMouse(pack));
     } else {
+        crate::persist::remember_keyboard(path.as_ref());
         let _ = tx.send(Msg::LoadKb(pack));
     }
     if let Some(mpath) = &mouse_path {
         match pack::load(mpath.as_ref()) {
             Ok(mp) => {
+                crate::persist::remember_mouse(mpath.as_ref());
                 let _ = tx.send(Msg::LoadMouse(Arc::new(mp)));
             }
             Err(e) => eprintln!("error: {e}"),

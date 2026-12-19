@@ -218,15 +218,19 @@ unsafe fn message(text: &str) {
 // Dialogs run a nested message loop that re-enters window_proc, so these take a
 // raw pointer and never hold a reference to App across a dialog.
 unsafe fn install(app: *mut App, p: pack::Pack, path: PathBuf, mouse: bool) -> bool {
+    // A pack that loaded is remembered, so quitting and relaunching Clickity
+    // brings the same sounds back instead of starting silent.
     if mouse {
         (*app).mouse_pack_name = p.name.clone();
         let _ = (*app).tx.send(Msg::LoadMouse(Arc::new(p)));
         (*app).mouse_pack_path = Some(path.clone());
+        crate::persist::remember_mouse(&path);
         ui::set_mouse_pack(&(*app).mouse_pack_name, Some(&path));
     } else {
         (*app).pack_name = p.name.clone();
         let _ = (*app).tx.send(Msg::LoadKb(Arc::new(p)));
         (*app).pack_path = Some(path.clone());
+        crate::persist::remember_keyboard(&path);
         ui::set_keyboard_pack(&(*app).pack_name, Some(&path));
     }
     true
@@ -636,6 +640,14 @@ pub fn run() {
         ui::show(window);
         if let Some(path) = argument {
             load_auto(app, path);
+        } else {
+            // Relaunched after a quit: reload the packs chosen last time.
+            if let Some(path) = crate::persist::keyboard_pack() {
+                let _ = load_as(app, path, false);
+            }
+            if let Some(path) = crate::persist::mouse_pack() {
+                let _ = load_as(app, path, true);
+            }
         }
         tray(window, &*app, NIM_MODIFY);
         start_keyboard_hook();
