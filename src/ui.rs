@@ -16,7 +16,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::win::{wide, WM_CHECK_UPDATE, WM_CHOOSE, WM_CHOOSE_MOUSE, WM_TOGGLE_AUTO_UPDATE, WM_TOGGLE_MUTE, WM_TOGGLE_STARTUP, WM_VOLUME};
+use crate::win::{wide, WM_CHECK_UPDATE, WM_CHOOSE, WM_CHOOSE_MOUSE, WM_DOWNLOAD_UPDATE, WM_TOGGLE_AUTO_UPDATE, WM_TOGGLE_MUTE, WM_TOGGLE_STARTUP, WM_VOLUME};
 
 const CLASS: &str = "clickity-ui";
 // Window and layout in 96-DPI units, matching Wisp's Settings geometry.
@@ -121,13 +121,6 @@ unsafe fn rect(a: [i32; 4]) -> RECT {
 fn open_link(url: &'static str) {
     std::thread::spawn(move || unsafe {
         ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL);
-    });
-}
-
-fn open_url(url: &str) {
-    let url = url.to_string();
-    std::thread::spawn(move || unsafe {
-        ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url.as_str()).as_ptr(), null(), null(), SW_SHOWNORMAL);
     });
 }
 
@@ -633,7 +626,9 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                 HIT_AUTOUPDATE => { PostMessageW(OWNER, WM_TOGGLE_AUTO_UPDATE, 0, 0); }
                 HIT_UPDATE_STATUS => {
                     if *std::ptr::addr_of!(UPDATE_STATE) == UPD_AVAILABLE {
-                        open_url(&(*std::ptr::addr_of!(UPDATE_URL)).clone());
+                        // The tray owner downloads the installer itself and
+                        // silently installs it; nothing to do in a browser.
+                        PostMessageW(OWNER, WM_DOWNLOAD_UPDATE, 0, 0);
                     } else if *std::ptr::addr_of!(UPDATE_STATE) != UPD_CHECKING {
                         PostMessageW(OWNER, WM_CHECK_UPDATE, 0, 0);
                     }

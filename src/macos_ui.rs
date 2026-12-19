@@ -111,7 +111,14 @@ fn fetch_latest() -> Option<(String, String)> {
     }
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let tag = value.get("tag_name")?.as_str()?;
-    let url = value.get("html_url")?.as_str()?;
+    // Prefer the direct .dmg asset so "Download" grabs the installer itself.
+    let asset = value.get("assets").and_then(|a| a.as_array()).and_then(|assets| {
+        assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some("Clickity-macos-universal.dmg"))
+    });
+    let url = asset
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(|u| u.as_str())
+        .or_else(|| value.get("html_url")?.as_str())?;
     Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), url.to_string()))
 }
 

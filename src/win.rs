@@ -28,6 +28,8 @@ pub const WM_VOLUME: u32 = WM_APP + 7; // wparam carries the percent
 pub const WM_TOGGLE_AUTO_UPDATE: u32 = WM_APP + 8;
 pub const WM_CHECK_UPDATE: u32 = WM_APP + 9;
 pub const WM_CHOOSE_MOUSE: u32 = WM_APP + 11;
+pub const WM_DOWNLOAD_UPDATE: u32 = WM_APP + 12;
+const WM_UPDATE_DONE: u32 = WM_APP + 13; // wparam: 1 downloaded, 0 failed
 const WM_UPDATE_RESULT: u32 = WM_APP + 10; // wparam: 0 failed, 1 current, 2 available; lparam: Box<String> "version\nurl"
 const ID_WINDOW: usize = 5;
 const DAY_SECS: u64 = 86_400;
@@ -36,6 +38,7 @@ const RELEASES_API: &str = "/repos/frypan05/clickity/releases/latest";
 static KEYS: OnceLock<Sender<Msg>> = OnceLock::new();
 static MUTED: AtomicBool = AtomicBool::new(false);
 static CHECKING: AtomicBool = AtomicBool::new(false);
+static DOWNLOADING: AtomicBool = AtomicBool::new(false);
 static AUTO_UPDATE: AtomicBool = AtomicBool::new(true);
 const ID_OPEN: usize = 1;
 const ID_OPEN_MOUSE: usize = 6;
@@ -85,11 +88,19 @@ unsafe fn sync_ui(app: *const App) {
 }
 
 /// Parses the GitHub latest-release JSON into (version without the leading
-/// "v", release page URL).
+/// "v", download URL): the Windows installer asset when the release has
+/// one, so "Download" in the window installs in place instead of sending
+/// the user to the release page to reinstall by hand.
 pub(crate) fn parse_release_json(body: &str) -> Option<(String, String)> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     let tag = value.get("tag_name")?.as_str()?;
-    let url = value.get("html_url")?.as_str()?;
+    let asset = value.get("assets").and_then(|a| a.as_array()).and_then(|assets| {
+        assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some("Clickity-windows-x64.exe"))
+    });
+    let url = asset
+        .and_then(|a| a.get("browser_download_url"))
+        .and_then(|u| u.as_str())
+        .or_else(|| value.get("html_url")?.as_str())?;
     Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), url.to_string()))
 }
 
@@ -189,6 +200,125 @@ fn spawn_daily_poller(window: HWND) {
             unsafe {
                 PostMessageW(window as HWND, WM_CHECK_UPDATE, 0, 0);
             }
+        }
+    });
+}
+
+fn update_installer_path(version: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("Clickity-{version}-setup.exe"))
+}
+
+unsafe fn query_header(request: *mut std::ffi::c_void, level: u32) -> Option<String> {
+    use windows_sys::Win32::Networking::WinHttp::*;
+    let mut size: u32 = 0;
+    WinHttpQueryHeaders(request, level, null(), null_mut(), &mut size, null_mut());
+    if size == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; (size as usize) / 2];
+    if WinHttpQueryHeaders(request, level, null(), buf.as_mut_ptr().cast(), &mut size, null_mut()) == 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(OsString::from_wide(&buf[..end]).to_string_lossy().into_owned())
+}
+
+/// Downloads `url` to `dest`, following the redirects GitHub asset URLs
+/// answer with. Runs on its own thread; typing never waits on it.
+unsafe fn download_asset(url: &str, dest: &std::path::Path) -> bool {
+    use std::io::Write;
+    use windows_sys::Win32::Networking::WinHttp::*;
+    let mut current = url.to_string();
+    for _ in 0..6 {
+        let Some(rest) = current.strip_prefix("https://") else { return false };
+        let Some((host, path)) = rest.split_once('/') else { return false };
+        let path = format!("/{path}");
+        let agent = wide(&format!("Clickity/{}", env!("CARGO_PKG_VERSION")));
+        let session = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);
+        if session.is_null() {
+            return false;
+        }
+        WinHttpSetTimeouts(session, 10_000, 10_000, 30_000, 30_000);
+        let server = wide(host);
+        let connect = WinHttpConnect(session, server.as_ptr(), 443, 0);
+        if connect.is_null() {
+            WinHttpCloseHandle(session);
+            return false;
+        }
+        let verb = wide("GET");
+        let object = wide(&path);
+        let request = WinHttpOpenRequest(connect, verb.as_ptr(), object.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE);
+        if request.is_null() {
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return false;
+        }
+        let sent = WinHttpSendRequest(request, null(), u32::MAX, null_mut(), 0, 0, 0);
+        let received = sent != 0 && WinHttpReceiveResponse(request, null_mut()) != 0;
+        if !received {
+            WinHttpCloseHandle(request);
+            WinHttpCloseHandle(connect);
+            WinHttpCloseHandle(session);
+            return false;
+        }
+        let mut code: u32 = 0;
+        let mut size: u32 = std::mem::size_of::<u32>() as u32;
+        let _ = WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), &mut code as *mut u32 as *mut std::ffi::c_void, &mut size, null_mut());
+        match code {
+            200 => {
+                let ok = std::fs::File::create(dest).is_ok_and(|mut file| {
+                    let mut buffer = [0u8; 8192];
+                    loop {
+                        let mut read: u32 = 0;
+                        if WinHttpReadData(request, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut read) == 0 {
+                            return false;
+                        }
+                        if read == 0 {
+                            return file.flush().is_ok();
+                        }
+                        if file.write_all(&buffer[..read as usize]).is_err() {
+                            return false;
+                        }
+                    }
+                });
+                WinHttpCloseHandle(request);
+                WinHttpCloseHandle(connect);
+                WinHttpCloseHandle(session);
+                if !ok {
+                    let _ = std::fs::remove_file(dest);
+                }
+                return ok;
+            }
+            301 | 302 | 303 | 307 | 308 => {
+                let next = query_header(request, WINHTTP_QUERY_LOCATION);
+                WinHttpCloseHandle(request);
+                WinHttpCloseHandle(connect);
+                WinHttpCloseHandle(session);
+                let Some(next) = next else { return false };
+                current = next;
+            }
+            _ => {
+                WinHttpCloseHandle(request);
+                WinHttpCloseHandle(connect);
+                WinHttpCloseHandle(session);
+                return false;
+            }
+        }
+    }
+    false
+}
+
+/// Downloads the installer in the background and posts WM_UPDATE_DONE.
+fn spawn_update_download(window: HWND, url: String, version: String) {
+    if DOWNLOADING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let window = window as usize;
+    std::thread::spawn(move || {
+        let ok = unsafe { download_asset(&url, &update_installer_path(&version)) };
+        DOWNLOADING.store(false, Ordering::Relaxed);
+        unsafe {
+            PostMessageW(window as HWND, WM_UPDATE_DONE, ok as WPARAM, 0);
         }
     });
 }
@@ -517,6 +647,32 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
         WM_CHECK_UPDATE => {
             ui::set_update_checking();
             spawn_update_check(window);
+            return 0;
+        }
+        WM_DOWNLOAD_UPDATE => {
+            let url = (*app).update_url.clone();
+            let version = (*app).update_version.clone();
+            if !url.is_empty() && !version.is_empty() {
+                ui::set_update_checking();
+                spawn_update_download(window, url, version);
+            }
+            return 0;
+        }
+        WM_UPDATE_DONE => {
+            if wparam != 0 {
+                // Silent-install the downloaded setup, then quit so Inno
+                // Setup can replace our files (the app holds them open).
+                let dest = update_installer_path(&(*app).update_version.clone());
+                ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(dest.as_os_str()).as_ptr(), wide("/SILENT /SUPPRESSMSGBOXES /NORESTART").as_ptr(), null(), SW_SHOWNORMAL);
+                DestroyWindow(window);
+            } else {
+                let version = (*app).update_version.clone();
+                let url = (*app).update_url.clone();
+                let last = (*app).last_check;
+                ui::set_update(3, &version, &url, last);
+                message("The update could not be downloaded. Your browser will open the download page instead.");
+                ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url.as_str()).as_ptr(), null(), null(), SW_SHOWNORMAL);
+            }
             return 0;
         }
         WM_UPDATE_RESULT => {
