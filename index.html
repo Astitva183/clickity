@@ -219,10 +219,13 @@ mark { --baby-pink: #f5a3bf; background: var(--baby-pink); color: #fff; padding:
 .cta .side { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; }
 .cta .side p { color: #a2a2aa; font-size: 15px; }
 .cta .side a.alt { color: var(--paper); font-size: 15px; text-underline-offset: 4px; }
-footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 28px 40px 40px; color: var(--muted); font-size: 14px; }
-.footer-brand { font-size: 14px; }
+footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 28px 40px 40px; color: var(--muted); font-size: 16px; }
+.footer-brand { font-size: 16px; font-weight: 400; }
 .footer-brand .brand-icon { width: 30px; height: 30px; border-radius: 8px; }
+.credits { font-weight: 400; }
 .credits a { text-underline-offset: 3px; }
+.credits b { font-weight: 700; }
+.credits .heart { color: #e5484d; }
 
 @media (max-width: 860px) {
   .hero { padding: 20px; margin: 8px; border-radius: 22px; min-height: calc(100svh - 16px); }
@@ -558,7 +561,7 @@ footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wr
 <footer>
   <span class="brand footer-brand"><img class="brand-icon" src="assets/clickity-icon.ico" alt="">Clickity</span>
   <span class="credits">Find your typing sound.</span>
-  <span class="credits"><a href="https://products.dakshsharma.tech/" data-fallback="https://products-daksh.vercel.app/" target="_blank" rel="noopener noreferrer">About Developer</a></span>
+  <span class="credits">made with <span class="heart">♥</span> by <a href="https://frypan05.github.io" data-fallback="https://products-daksh.vercel.app/" target="_blank" rel="noopener noreferrer"><b>daksh sharma</b></a></span>
 </footer>
 
 <script>
