@@ -3,6 +3,7 @@
 Keyboard sounds from sound pack `.zip` files.
 
 ## Idle Memory: <10 MB | Installer Size: <2MB | CPU Usage: <1% (on heavy typing)>
+<img width="1117" height="823" alt="image" src="https://github.com/user-attachments/assets/3db01117-d204-4fbe-8ffd-a4bd0ae69d14" />
 
 <img width="917" height="791" alt="image" src="https://github.com/user-attachments/assets/e6bf86fd-4a6e-4bdf-ac33-0699937ca782" />
 
