@@ -1,6 +1,6 @@
 # Clickity
 
-Keyboard sounds from Mechvibes sound pack `.zip` files.
+Keyboard sounds from sound pack `.zip` files.
 
 ## Idle Memory: <10 MB | Installer Size: <2MB | CPU Usage: <1% (on heavy typing)>
 
@@ -13,10 +13,9 @@ Get the latest installer from the [Releases page](https://github.com/frypan05/cl
 | macOS 11+ (Intel and Apple Silicon) | `Clickity-macos-universal.dmg` | [download](https://github.com/frypan05/clickity/releases/latest/download/Clickity-macos-universal.dmg) |
 | Linux (Debian, Ubuntu, Mint) | `Clickity-linux-amd64.deb` | [download](https://github.com/frypan05/clickity/releases/latest/download/Clickity-linux-amd64.deb) |
 
-You also need a Mechvibes sound pack `.zip` (do not unzip it).
 ## Download and load a sound pack
 
-1. Visit [Mechvibes](https://mechvibes.com/) and download a keyboard sound pack compatible with Mechvibes 2 or 3.
+1. Visit [Clickity](https:// frypan05.github.io/clickity) and download a keyboard sound pack from the given list.
 2. Keep the pack as a `.zip` file. **Do not extract it.**
 3. Load that ZIP in Clickity:
    - **Windows:** Open Clickity from the Start menu and choose **Choose ZIP**. Clickity remembers the pack location, so leave the ZIP where it is.
@@ -66,6 +65,5 @@ Or from a terminal:
 - Only listens to the keyboard and mouse buttons (Raw Input / evdev / event tap). Nothing is logged, saved or sent.
 
 ## Pack formats
-Mechvibes 2 (`single` and `multi`, including `-up` release sounds and `{0-4}` random files)
-and Mechvibes 3. Keyboard packs, plus mouse packs (load a mouse pack such as G-PRO Mouse or
+Keyboard packs, plus mouse packs (load a mouse pack such as G-PRO Mouse or
 Soft Click and clicks play its sounds instead; keys a keyboard pack does not define use the "A" sound).
