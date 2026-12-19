@@ -14,9 +14,10 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSButton, NSControlStateValueOff,
-    NSControlStateValueOn, NSMenu, NSMenuDelegate, NSMenuItem, NSOpenPanel, NSStatusBar, NSSlider,
-    NSTextField, NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSButton,
+    NSControlStateValueOff, NSControlStateValueOn, NSFont, NSMenu, NSMenuDelegate, NSMenuItem, NSOpenPanel,
+    NSStatusBar, NSSlider, NSTextAlignment, NSTextField, NSVariableStatusItemLength, NSView, NSWindow,
+    NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
 
@@ -368,6 +369,22 @@ define_class!(
             fill_menu(self, menu);
         }
     }
+
+    unsafe impl NSApplicationDelegate for Target {
+        // Clicking the app icon while we are already running (window closed
+        // to the menu bar) sends a reopen event, not a new launch. Without
+        // this the window could never come back.
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        #[allow(non_snake_case)]
+        fn applicationShouldHandleReopen_hasVisibleWindows(
+            &self,
+            _sender: &NSApplication,
+            _has_visible_windows: bool,
+        ) -> bool {
+            self.show_window();
+            true
+        }
+    }
 );
 
 impl Target {
@@ -521,11 +538,17 @@ fn add_button(parent: &NSView, target: &Target, title: &str, action: Sel, frame:
     button
 }
 
-fn add_checkbox(parent: &NSView, target: &Target, action: Sel, frame: NSRect, mtm: MainThreadMarker) -> Retained<NSButton> {
-    let chk = unsafe { NSButton::checkboxWithTitle_target_action(&NSString::from_str(""), Some(target), Some(action), mtm) };
+fn add_checkbox(parent: &NSView, target: &Target, title: &str, action: Sel, frame: NSRect, mtm: MainThreadMarker) -> Retained<NSButton> {
+    let chk = unsafe { NSButton::checkboxWithTitle_target_action(&NSString::from_str(title), Some(target), Some(action), mtm) };
     chk.setFrame(frame);
     parent.addSubview(&chk);
     chk
+}
+
+/// Small bold section label ("sound", "playback", …).
+fn add_heading(parent: &NSView, text: &str, frame: NSRect, mtm: MainThreadMarker) {
+    let label = add_label(parent, text, frame, mtm);
+    label.setFont(Some(&NSFont::boldSystemFontOfSize(12.0)));
 }
 
 /// A fixed-size native window with the Windows window's rows: sound packs,
@@ -551,13 +574,15 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
         y
     };
 
-    add_label(view, "clickity.", rect(24.0, row(26.0), 300.0, 26.0), mtm);
+    let wordmark = add_label(view, "clickity.", rect(24.0, row(30.0), 300.0, 30.0), mtm);
+    wordmark.setFont(Some(&NSFont::boldSystemFontOfSize(22.0)));
     let _ = row(12.0);
-    add_label(view, "general.", rect(24.0, row(32.0), 300.0, 32.0), mtm);
+    let heading = add_label(view, "general.", rect(24.0, row(38.0), 300.0, 38.0), mtm);
+    heading.setFont(Some(&NSFont::boldSystemFontOfSize(30.0)));
 
     // sound
     let _ = row(16.0);
-    add_label(view, "sound", rect(24.0, row(18.0), 200.0, 18.0), mtm);
+    add_heading(view, "sound", rect(24.0, row(18.0), 200.0, 18.0), mtm);
     let top = row(20.0);
     add_label(view, "Keyboard pack", rect(24.0, top, 240.0, 20.0), mtm);
     add_button(view, target, "Choose ZIP", sel!(chooseKeyboard:), rect(504.0, top - 4.0, 112.0, 28.0), mtm);
@@ -587,26 +612,23 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
 
     // playback
     let _ = row(16.0);
-    add_label(view, "playback", rect(24.0, row(18.0), 200.0, 18.0), mtm);
+    add_heading(view, "playback", rect(24.0, row(18.0), 200.0, 18.0), mtm);
     let top = row(20.0);
-    add_label(view, "Mute", rect(24.0, top, 240.0, 20.0), mtm);
-    *iv.mute_box.borrow_mut() = Some(add_checkbox(view, target, sel!(toggleMute:), rect(586.0, top, 24.0, 20.0), mtm));
+    *iv.mute_box.borrow_mut() = Some(add_checkbox(view, target, "Mute", sel!(toggleMute:), rect(24.0, top, 300.0, 20.0), mtm));
     add_label(view, "Silence key sounds without unloading the pack.", rect(24.0, row(18.0), 440.0, 18.0), mtm);
 
     // startup
     let _ = row(16.0);
-    add_label(view, "startup", rect(24.0, row(18.0), 200.0, 18.0), mtm);
+    add_heading(view, "startup", rect(24.0, row(18.0), 200.0, 18.0), mtm);
     let top = row(20.0);
-    add_label(view, "Start with macOS", rect(24.0, top, 280.0, 20.0), mtm);
-    *iv.startup_box.borrow_mut() = Some(add_checkbox(view, target, sel!(toggleStartup:), rect(586.0, top, 24.0, 20.0), mtm));
+    *iv.startup_box.borrow_mut() = Some(add_checkbox(view, target, "Start with macOS", sel!(toggleStartup:), rect(24.0, top, 300.0, 20.0), mtm));
     add_label(view, "Open Clickity when you sign in.", rect(24.0, row(18.0), 440.0, 18.0), mtm);
 
     // updates
     let _ = row(16.0);
-    add_label(view, "updates", rect(24.0, row(18.0), 200.0, 18.0), mtm);
+    add_heading(view, "updates", rect(24.0, row(18.0), 200.0, 18.0), mtm);
     let top = row(20.0);
-    add_label(view, "Check automatically", rect(24.0, top, 300.0, 20.0), mtm);
-    *iv.auto_box.borrow_mut() = Some(add_checkbox(view, target, sel!(toggleAutoUpdate:), rect(586.0, top, 24.0, 20.0), mtm));
+    *iv.auto_box.borrow_mut() = Some(add_checkbox(view, target, "Check automatically", sel!(toggleAutoUpdate:), rect(24.0, top, 300.0, 20.0), mtm));
     add_label(view, "Daily, except on metered connections.", rect(24.0, row(18.0), 440.0, 18.0), mtm);
     let top = row(20.0);
     add_label(view, "Update status", rect(24.0, top, 240.0, 20.0), mtm);
@@ -615,10 +637,11 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
 
     // about
     let _ = row(16.0);
-    add_label(view, "about", rect(24.0, row(18.0), 200.0, 18.0), mtm);
+    add_heading(view, "about", rect(24.0, row(18.0), 200.0, 18.0), mtm);
     let top = row(20.0);
     add_label(view, "Clickity", rect(24.0, top, 240.0, 20.0), mtm);
-    add_label(view, VERSION, rect(520.0, top, 96.0, 20.0), mtm);
+    let version_label = add_label(view, VERSION, rect(500.0, top, 116.0, 20.0), mtm);
+    version_label.setAlignment(NSTextAlignment::Right);
     add_label(view, "Mechanical Keyboard sounds from any sound packs.", rect(24.0, row(18.0), 440.0, 18.0), mtm);
     let top = row(20.0);
     add_label(view, "STIKI", rect(24.0, top, 240.0, 20.0), mtm);
@@ -626,10 +649,39 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
     add_label(view, "Sticky notes that stay at the edge of your screen.", rect(24.0, row(18.0), 440.0, 18.0), mtm);
 
     let _ = row(10.0);
-    add_label(view, "Sounds need Accessibility permission for Clickity in System Settings > Privacy & Security > Accessibility.", rect(24.0, row(18.0), 592.0, 18.0), mtm);
+    add_label(view, "Needs Accessibility permission in System Settings > Privacy & Security.", rect(24.0, row(18.0), 592.0, 18.0), mtm);
 
     debug_assert!(y >= 0.0, "window content overflowed");
     window
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+}
+
+/// Without Accessibility trust the event tap gets nothing and every pack
+/// stays silent — in a bundled app that failure is invisible, so say so.
+fn accessibility_trusted() -> bool {
+    unsafe { AXIsProcessTrusted() }
+}
+
+fn show_accessibility_alert(mtm: MainThreadMarker) {
+    let alert = objc2_app_kit::NSAlert::new(mtm);
+    alert.setMessageText(&NSString::from_str("Allow Clickity to hear your keys"));
+    alert.setInformativeText(&NSString::from_str(
+        "Keyboard sounds need Accessibility permission. Enable Clickity in System Settings > Privacy & Security > Accessibility, then restart Clickity.",
+    ));
+    alert.addButtonWithTitle(&NSString::from_str("Open Accessibility Settings"));
+    alert.addButtonWithTitle(&NSString::from_str("Later"));
+    // NSAlertFirstButtonReturn
+    if alert.runModal() == 1000 {
+        if let Some(u) = NSURL::URLWithString(&NSString::from_str(
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        )) {
+            let _ = NSWorkspace::sharedWorkspace().openURL(&u);
+        }
+    }
 }
 
 /// Sets up the menu-bar item and window, then runs the AppKit event loop.
@@ -661,6 +713,35 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
         },
     );
 
+    app.setDelegate(Some(ProtocolObject::from_ref(&*target)));
+
+    // Main menu: without it the key equivalents (Cmd+Q, Cmd+W) go nowhere.
+    let main_menu = NSMenu::new(mtm);
+    let app_menu_item = NSMenuItem::new(mtm);
+    let app_menu = NSMenu::new(mtm);
+    app_menu.setAutoenablesItems(false);
+    let quit_item = menu_item(mtm, &target, "Quit Clickity", sel!(quitApp:));
+    quit_item.setKeyEquivalent(&NSString::from_str("q"));
+    app_menu.addItem(&quit_item);
+    app_menu_item.setSubmenu(Some(&app_menu));
+    main_menu.addItem(&app_menu_item);
+    let window_menu_item = NSMenuItem::new(mtm);
+    window_menu_item.setTitle(&NSString::from_str("Window"));
+    let window_menu = NSMenu::new(mtm);
+    window_menu.setAutoenablesItems(false);
+    let close_item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str("Close Window"),
+            Some(sel!(performClose:)),
+            &NSString::from_str("w"),
+        )
+    };
+    window_menu.addItem(&close_item);
+    window_menu_item.setSubmenu(Some(&window_menu));
+    main_menu.addItem(&window_menu_item);
+    app.setMainMenu(Some(&main_menu));
+
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(false);
     menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
@@ -677,10 +758,13 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
     if update_state().lock().unwrap().auto {
         spawn_update_check();
     }
+    if !accessibility_trusted() {
+        show_accessibility_alert(mtm);
+    }
 
     // Kept alive for as long as the app runs: dropping the status item or
     // its menu/target would take the menu-bar icon with it.
-    let _keep = (&target, &menu, &item);
+    let _keep = (&target, &menu, &item, &main_menu);
     app.run();
     std::process::exit(0)
 }
