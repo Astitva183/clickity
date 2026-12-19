@@ -14,10 +14,10 @@ use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSButton,
-    NSControlStateValueOff, NSControlStateValueOn, NSFont, NSMenu, NSMenuDelegate, NSMenuItem, NSOpenPanel,
-    NSStatusBar, NSSlider, NSTextAlignment, NSTextField, NSVariableStatusItemLength, NSView, NSWindow,
-    NSWindowStyleMask, NSWorkspace,
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType,
+    NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSImage, NSMenu,
+    NSMenuDelegate, NSMenuItem, NSOpenPanel, NSStatusBar, NSSlider, NSTextAlignment, NSTextField,
+    NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
 
@@ -25,6 +25,11 @@ use crate::audio::{Msg, VOLUME};
 use crate::{pack, persist};
 
 pub static MUTED: AtomicBool = AtomicBool::new(false);
+
+/// Set while the event tap cannot be created, cleared as soon as one key
+/// event arrives. Lets the window tell "allowed but still silent" apart
+/// from "not allowed yet".
+pub static TAP_FAILED: AtomicBool = AtomicBool::new(false);
 
 const STIKI: &str = "https://stiki.dakshsharma.tech";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -236,6 +241,7 @@ struct Ivars {
     mute_box: RefCell<Option<Retained<NSButton>>>,
     startup_box: RefCell<Option<Retained<NSButton>>>,
     auto_box: RefCell<Option<Retained<NSButton>>>,
+    permission_text: RefCell<Option<Retained<NSTextField>>>,
 }
 
 type PackSlot = Option<(PathBuf, String)>;
@@ -359,6 +365,11 @@ define_class!(
             // The chosen packs are already on disk; quitting loses nothing.
             std::process::exit(0);
         }
+
+        #[unsafe(method(fixPermission:))]
+        fn fix_permission(&self, _sender: Option<&AnyObject>) {
+            show_accessibility_alert(self.mtm());
+        }
     }
 
     unsafe impl NSObjectProtocol for Target {}
@@ -366,6 +377,7 @@ define_class!(
     unsafe impl NSMenuDelegate for Target {
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
+            self.refresh_labels();
             fill_menu(self, menu);
         }
     }
@@ -421,7 +433,7 @@ impl Target {
                 self.refresh_labels();
             }
             Err(e) => {
-                let alert = objc2_app_kit::NSAlert::new(self.mtm());
+                let alert = NSAlert::new(self.mtm());
                 alert.setMessageText(&NSString::from_str("Clickity could not load that sound pack"));
                 alert.setInformativeText(&NSString::from_str(&format!("Could not load {}\n\n{e}", path.display())));
                 let _ = alert.runModal();
@@ -457,6 +469,21 @@ impl Target {
             s.setDoubleValue(v as f64);
         }
         set_text(&iv.volume_value, &v.to_string());
+        let trusted = accessibility_trusted();
+        let hint = if trusted && TAP_FAILED.load(Ordering::Relaxed) {
+            "Allowed, but macOS isn't delivering key events. Quit and reopen Clickity."
+        } else if trusted {
+            "Accessibility permission: granted."
+        } else if is_translocated() {
+            "Move Clickity to Applications - a temporary folder can't keep a permission."
+        } else {
+            "Accessibility permission needed for key sounds - see the menu bar."
+        };
+        set_text(&iv.permission_text, hint);
+        if let Some(f) = iv.permission_text.borrow().as_ref() {
+            let color = if trusted { NSColor::secondaryLabelColor() } else { NSColor::systemRedColor() };
+            f.setTextColor(Some(&color));
+        }
     }
 
     fn show_window(&self) {
@@ -516,6 +543,8 @@ fn fill_menu(target: &Target, menu: &NSMenu) {
     let startup = menu_item(mtm, target, "Start with macOS", sel!(toggleStartup:));
     set_item_checked(&startup, launch_agent_on());
     menu.addItem(&startup);
+    let access_title = if accessibility_trusted() { "Accessibility: allowed" } else { "Allow Accessibility…" };
+    menu.addItem(&menu_item(mtm, target, access_title, sel!(fixPermission:)));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&menu_item(mtm, target, "Quit Clickity", sel!(quitApp:)));
 }
@@ -649,7 +678,7 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
     add_label(view, "Sticky notes that stay at the edge of your screen.", rect(24.0, row(18.0), 440.0, 18.0), mtm);
 
     let _ = row(10.0);
-    add_label(view, "Needs Accessibility permission in System Settings > Privacy & Security.", rect(24.0, row(18.0), 592.0, 18.0), mtm);
+    *iv.permission_text.borrow_mut() = Some(add_label(view, "", rect(24.0, row(18.0), 592.0, 18.0), mtm));
 
     debug_assert!(y >= 0.0, "window content overflowed");
     window
@@ -684,21 +713,73 @@ fn accessibility_trusted_with_prompt() -> bool {
     unsafe { AXIsProcessTrustedWithOptions(options.as_ref() as *const NSDictionary<NSString, NSNumber> as *const std::ffi::c_void) }
 }
 
+const BUNDLE_ID: &str = "tech.clickity.keyboard-sounds";
+
+/// macOS runs a quarantined app opened straight from the DMG or Downloads in
+/// a random read-only "AppTranslocation" folder. Privacy grants are tied to
+/// that path, so they never stick and the app asks again every launch.
+fn is_translocated() -> bool {
+    std::env::current_exe().is_ok_and(|p| p.to_string_lossy().contains("/AppTranslocation/"))
+}
+
+/// The Accessibility entry is tied to the code signature. Ad-hoc signed
+/// builds get a fresh signature on every release, so after an update the old
+/// entry stays toggled on while the new build counts as untrusted. Removing
+/// the stale entry lets the prompt below register this build cleanly.
+fn reset_accessibility_entry() {
+    let _ = std::process::Command::new("/usr/bin/tccutil")
+        .args(["reset", "Accessibility", BUNDLE_ID])
+        .status();
+}
+
+fn open_accessibility_settings() {
+    if let Some(url) = NSURL::URLWithString(&NSString::from_str(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    )) {
+        let _ = NSWorkspace::sharedWorkspace().openURL(&url);
+    }
+}
+
 fn show_accessibility_alert(mtm: MainThreadMarker) {
-    let alert = objc2_app_kit::NSAlert::new(mtm);
+    let alert = NSAlert::new(mtm);
+    if accessibility_trusted() {
+        alert.setMessageText(&NSString::from_str("Accessibility is already allowed"));
+        alert.setInformativeText(&NSString::from_str(
+            "Clickity can hear your keys. If key sounds still don't play, quit Clickity and open it again. If that doesn't help, Repair permission re-registers this build with macOS.",
+        ));
+        alert.addButtonWithTitle(&NSString::from_str("OK"));
+        alert.addButtonWithTitle(&NSString::from_str("Repair permission"));
+        // NSAlertSecondButtonReturn
+        if alert.runModal() == 1001 {
+            reset_accessibility_entry();
+            let _ = accessibility_trusted_with_prompt();
+        }
+        return;
+    }
+    if is_translocated() {
+        alert.setMessageText(&NSString::from_str("Move Clickity to Applications first"));
+        alert.setInformativeText(&NSString::from_str(
+            "macOS is running Clickity from a temporary read-only folder, so an Accessibility grant can never stick. Drag Clickity.app into Applications, open it from there, then allow it in System Settings > Privacy & Security > Accessibility.",
+        ));
+        alert.addButtonWithTitle(&NSString::from_str("OK"));
+        let _ = alert.runModal();
+        return;
+    }
     alert.setMessageText(&NSString::from_str("Allow Clickity to hear your keys"));
     alert.setInformativeText(&NSString::from_str(
-        "Keyboard sounds need Accessibility permission. Enable Clickity in System Settings > Privacy & Security > Accessibility; Clickity will retry monitoring automatically. If Clickity is already listed there, select it and click \u{2212} to remove it, then click + and choose Clickity in Applications — an updated app may need its entry refreshed.",
+        "Keyboard sounds need Accessibility permission. If Clickity is already listed and switched on but the sounds stay silent, its entry is stale after an update: Repair permission removes it and registers this build again.",
     ));
     alert.addButtonWithTitle(&NSString::from_str("Open Accessibility Settings"));
+    alert.addButtonWithTitle(&NSString::from_str("Repair permission"));
     alert.addButtonWithTitle(&NSString::from_str("Later"));
-    // NSAlertFirstButtonReturn
-    if alert.runModal() == 1000 {
-        if let Some(u) = NSURL::URLWithString(&NSString::from_str(
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
-        )) {
-            let _ = NSWorkspace::sharedWorkspace().openURL(&u);
+    match alert.runModal() {
+        // NSAlertFirstButtonReturn, NSAlertSecondButtonReturn
+        1000 => open_accessibility_settings(),
+        1001 => {
+            reset_accessibility_entry();
+            let _ = accessibility_trusted_with_prompt();
         }
+        _ => {}
     }
 }
 
@@ -728,6 +809,7 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
             mute_box: RefCell::new(None),
             startup_box: RefCell::new(None),
             auto_box: RefCell::new(None),
+            permission_text: RefCell::new(None),
         },
     );
 
@@ -767,7 +849,17 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
 
     let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
     if let Some(button) = item.button(mtm) {
-        button.setTitle(&NSString::from_str("Clickity"));
+        // A template symbol follows the menu bar's light/dark appearance.
+        match NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str("keyboard"),
+            Some(&NSString::from_str("Clickity")),
+        ) {
+            Some(icon) => {
+                icon.setTemplate(true);
+                button.setImage(Some(&icon));
+            }
+            None => button.setTitle(&NSString::from_str("Clickity")),
+        }
         button.setToolTip(Some(&NSString::from_str("Clickity")));
     }
     item.setMenu(Some(&menu));
@@ -776,11 +868,18 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
     if update_state().lock().unwrap().auto {
         spawn_update_check();
     }
-    // Plain check first (silent when already trusted); if that fails, the
-    // system prompt re-registers this build. Only if the user declines
-    // both paths do we show the explanatory alert.
-    if !accessibility_trusted() && !accessibility_trusted_with_prompt() {
-        show_accessibility_alert(mtm);
+    // A grant from an older build never matches this one: ad-hoc signatures
+    // change with every release, so the Accessibility toggle can look on
+    // while this process is untrusted. Clear the stale entry, then let
+    // macOS's own prompt register this build. A translocated app can never
+    // keep a grant, so explain that instead of prompting in a loop.
+    if !accessibility_trusted() {
+        if is_translocated() {
+            show_accessibility_alert(mtm);
+        } else {
+            reset_accessibility_entry();
+            let _ = accessibility_trusted_with_prompt();
+        }
     }
 
     // Kept alive for as long as the app runs: dropping the status item or

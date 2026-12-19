@@ -142,6 +142,8 @@ fn grab_forever(tx: std::sync::mpsc::Sender<Msg>) {
         let callback_held = held.clone();
         let callback_tx = tx.clone();
         match grab(move |event: Event| -> Option<Event> {
+            // An event arriving proves the tap is alive and permitted.
+            crate::macos_ui::TAP_FAILED.store(false, Ordering::Relaxed);
             let (code, pressed) = match &event.event_type {
                 EventType::KeyPress(key) => match sound_key(*key) {
                     Some(code) => (code, true),
@@ -169,6 +171,7 @@ fn grab_forever(tx: std::sync::mpsc::Sender<Msg>) {
         }) {
             Ok(()) => warned = false,
             Err(error) if !warned => {
+                crate::macos_ui::TAP_FAILED.store(true, Ordering::Relaxed);
                 eprintln!(
                     "keyboard monitoring failed: {error:?}\nAllow Clickity in System Settings > Privacy & Security > Accessibility; monitoring will retry automatically."
                 );

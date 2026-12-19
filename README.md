@@ -51,7 +51,7 @@ When an update is available, choose **Download**; Clickity closes for installati
 1. Open the `.dmg` and drag **Clickity** onto **Applications**.
 2. The first time, right-click Clickity in Applications and choose **Open** (the app is not notarized, so a plain double-click is blocked once).
 3. Clickity opens its window and a **Clickity** item appears in the menu bar (no Dock icon). Choose your sound pack `.zip` with **Choose ZIP** in the window or **Open keyboard pack...** in the menu-bar menu.
-4. Allow Clickity under **System Settings > Privacy & Security > Accessibility** so it can hear key presses. Monitoring retries automatically after permission is granted; if macOS still reports it as untrusted after an update, remove and re-add Clickity in that settings list.
+4. Allow Clickity under **System Settings > Privacy & Security > Accessibility** so it can hear key presses. Monitoring retries automatically after permission is granted. If an update leaves the old entry switched on but Clickity still silent, choose **Allow Accessibility…** (or **Accessibility: allowed**) in the menu-bar menu and press **Repair permission**: it removes the stale entry and registers the current build again. Running Clickity from the DMG or Downloads instead of Applications also keeps the permission from sticking; drag it to Applications first.
 
 The window has the same rows as on Windows: keyboard/mouse pack, volume, mute, **Start with macOS** (a LaunchAgent), automatic update checks and update status. The menu-bar menu mirrors the Windows tray menu, ending in **Quit Clickity**. Quitting never loses your selection: the chosen packs are remembered and reload on the next launch. The app does not record or send typed text.
 
