@@ -5,11 +5,13 @@
 pub const SLOTS: usize = 256;
 const E: u8 = 128;
 
-/// Mouse buttons live above every scan code a pack can name, so they never
-/// collide with a key (250–252 are extended scan codes no pack defines).
+/// Mouse controls live above every scan code a pack can name, so they never
+/// collide with a key.
 pub const MOUSE_LEFT: u8 = 250;
 pub const MOUSE_RIGHT: u8 = 251;
 pub const MOUSE_MIDDLE: u8 = 252;
+pub const MOUSE_WHEEL_UP: u8 = 253;
+pub const MOUSE_WHEEL_DOWN: u8 = 254;
 
 /// Mechvibes 2 / V1 packs use iohook key codes.
 pub fn from_iohook(code: u32) -> Option<u8> {
@@ -30,6 +32,8 @@ pub fn from_name(name: &str) -> Option<u8> {
         "MouseLeft" => return Some(MOUSE_LEFT),
         "MouseRight" => return Some(MOUSE_RIGHT),
         "MouseMiddle" => return Some(MOUSE_MIDDLE),
+        "MouseWheelUp" => return Some(MOUSE_WHEEL_UP),
+        "MouseWheelDown" => return Some(MOUSE_WHEEL_DOWN),
         _ => {}
     }
     const ROWS: &[(u8, &[&str])] = &[

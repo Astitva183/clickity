@@ -4,14 +4,14 @@
 use crate::audio::{self, Msg, VOLUME};
 use crate::{keys, pack};
 use std::fs::{File, OpenOptions};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::sync::{atomic::{AtomicBool, Ordering}, mpsc::Sender, Arc};
 use std::time::Duration;
 
-const USAGE: &str = "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
+const USAGE: &str = "usage: clickity [--version] PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
 
 /// evdev button codes (BTN_LEFT/RIGHT/MIDDLE) → mouse slots.
 fn mouse_button(code: u16) -> Option<u8> {
@@ -21,6 +21,14 @@ fn mouse_button(code: u16) -> Option<u8> {
         0x112 => keys::MOUSE_MIDDLE,
         _ => return None,
     })
+}
+
+fn mouse_wheel(code: u16, value: i32) -> Option<u8> {
+    const REL_WHEEL: u16 = 8;
+    if code != REL_WHEEL || value == 0 {
+        return None;
+    }
+    Some(if value > 0 { keys::MOUSE_WHEEL_UP } else { keys::MOUSE_WHEEL_DOWN })
 }
 
 fn scancode(code: u16) -> Option<u8> {
@@ -108,18 +116,48 @@ fn listen(tx: Sender<Msg>, muted: Arc<AtomicBool>) {
                 let Ok(n) = device.read(&mut buf) else { continue };
                 for chunk in buf[..n].chunks_exact(SIZE) {
                     let ev: libc::input_event = unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast()) };
-                    // type 1 = key/button; value 1 = press, 0 = release, 2 = auto-repeat (ignored)
-                    if ev.type_ == 1 && ev.value < 2 {
-                        if let Some(key) = mouse_button(ev.code).or_else(|| scancode(ev.code)) {
-                            if !muted.load(Ordering::Relaxed) {
-                                let _ = tx.send(Msg::Key { key, pressed: ev.value == 1 });
-                            }
+                    // EV_KEY: 1=press, 0=release, 2=auto-repeat (ignored).
+                    // EV_REL/REL_WHEEL uses positive values for up and negative for down.
+                    let input = match ev.type_ {
+                        1 if ev.value < 2 => mouse_button(ev.code)
+                            .or_else(|| scancode(ev.code))
+                            .map(|key| (key, ev.value == 1)),
+                        2 => mouse_wheel(ev.code, ev.value).map(|key| (key, true)),
+                        _ => None,
+                    };
+                    if let Some((key, pressed)) = input {
+                        if !muted.load(Ordering::Relaxed) {
+                            let _ = tx.send(Msg::Key { key, pressed });
                         }
                     }
                 }
             }
         }
     }
+}
+
+fn pack_summary(role: &str, soundpack: &pack::Pack) -> String {
+    format!(
+        "{role} pack: {}: {} keys, {} sounds, {} KB of audio in memory",
+        soundpack.name,
+        soundpack.defined_keys(),
+        soundpack.clips.len(),
+        soundpack.pcm_bytes() / 1024
+    )
+}
+
+fn checked_pack_reports(keyboard: Option<&Path>, mouse: Option<&Path>) -> Result<Vec<String>, String> {
+    let mut reports = Vec::new();
+    if let Some(path) = keyboard {
+        let soundpack = pack::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let role = if soundpack.defines_mouse() && !soundpack.defines_keyboard() { "Mouse" } else { "Keyboard" };
+        reports.push(pack_summary(role, &soundpack));
+    }
+    if let Some(path) = mouse {
+        let soundpack = pack::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        reports.push(pack_summary("Mouse", &soundpack));
+    }
+    Ok(reports)
 }
 
 pub fn run() {
@@ -134,6 +172,7 @@ pub fn run() {
             }
             Some("--demo") => demo = true,
             Some("--check") => check = true,
+            Some("--version" | "-V") => return println!("clickity {}", env!("CARGO_PKG_VERSION")),
             Some("-h" | "--help") => return println!("{USAGE}"),
             _ => path = Some(a),
         }
@@ -145,20 +184,22 @@ pub fn run() {
     // remembered one); the interactive UI opens even without one so the
     // user can choose a pack in the window.
     if check {
-        let Some(path) = path.as_ref().map(PathBuf::from) else { return eprintln!("{USAGE}") };
-        return match pack::load(&path) {
-            Ok(pack) => println!(
-                "{}: {} keys, {} sounds, {} KB of audio in memory",
-                pack.name,
-                pack.defined_keys(),
-                pack.clips.len(),
-                pack.pcm_bytes() / 1024
-            ),
+        let keyboard_path = path.as_ref().map(PathBuf::from);
+        let mouse_path = mouse_path.as_ref().map(PathBuf::from);
+        let reports = match checked_pack_reports(keyboard_path.as_deref(), mouse_path.as_deref()) {
+            Ok(reports) => reports,
             Err(e) => {
                 eprintln!("error: {e}");
                 std::process::exit(1);
             }
         };
+        if reports.is_empty() {
+            return eprintln!("{USAGE}");
+        }
+        for report in reports {
+            println!("{report}");
+        }
+        return;
     }
     if demo && path.is_none() {
         return eprintln!("{USAGE}");
@@ -176,13 +217,8 @@ pub fn run() {
     if let Some(path) = path.as_ref().map(PathBuf::from) {
         match pack::load(&path) {
             Ok(pack) => {
-                println!(
-                    "{}: {} keys, {} sounds, {} KB of audio in memory",
-                    pack.name,
-                    pack.defined_keys(),
-                    pack.clips.len(),
-                    pack.pcm_bytes() / 1024
-                );
+                let role = if pack.defines_mouse() && !pack.defines_keyboard() { "Mouse" } else { "Keyboard" };
+                println!("{}", pack_summary(role, &pack));
                 let name = pack.name.clone();
                 let pack = Arc::new(pack);
                 if pack.defines_mouse() && !pack.defines_keyboard() {
@@ -208,6 +244,7 @@ pub fn run() {
         let mpath = PathBuf::from(mpath);
         match pack::load(&mpath) {
             Ok(mp) => {
+                println!("{}", pack_summary("Mouse", &mp));
                 crate::persist::remember_mouse(&mpath);
                 if mouse.is_none() {
                     mouse = Some((mpath, mp.name.clone()));
@@ -239,4 +276,34 @@ pub fn run() {
     let listen_muted = muted.clone();
     std::thread::spawn(move || listen(listen_tx, listen_muted));
     crate::linux_ui::run(tx, keyboard, mouse, muted);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{checked_pack_reports, mouse_wheel};
+    use crate::keys;
+    use std::path::PathBuf;
+
+    #[test]
+    fn check_reports_keyboard_and_mouse_packs() {
+        let assets = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets");
+        let keyboard = assets.join("Creamy-Thock.zip");
+        let mouse = assets.join("G-PRO-Mouse.zip");
+        let reports = checked_pack_reports(
+            Some(keyboard.as_path()),
+            Some(mouse.as_path()),
+        )
+        .unwrap();
+        assert_eq!(reports.len(), 2);
+        assert!(reports[0].starts_with("Keyboard pack:"));
+        assert!(reports[1].starts_with("Mouse pack:"));
+    }
+
+    #[test]
+    fn vertical_wheel_events_map_to_mouse_slots() {
+        assert_eq!(mouse_wheel(8, 1), Some(keys::MOUSE_WHEEL_UP));
+        assert_eq!(mouse_wheel(8, -1), Some(keys::MOUSE_WHEEL_DOWN));
+        assert_eq!(mouse_wheel(8, 0), None);
+        assert_eq!(mouse_wheel(6, 1), None);
+    }
 }

@@ -57,11 +57,15 @@ fn mouse_packs_load_and_pick() {
     assert!(gpro.pick(crate::keys::MOUSE_LEFT, true, 0).is_some());
     assert!(gpro.pick(crate::keys::MOUSE_RIGHT, true, 0).is_some());
     assert!(gpro.pick(crate::keys::MOUSE_MIDDLE, true, 0).is_some());
+    assert!(gpro.pick(crate::keys::MOUSE_WHEEL_UP, true, 0).is_some());
+    assert!(gpro.pick(crate::keys::MOUSE_WHEEL_DOWN, true, 0).is_some());
     assert!(gpro.pick(crate::keys::MOUSE_LEFT, false, 0).is_none(), "no release sound in this pack");
     assert!(gpro.pick(30, true, 0).is_none(), "mouse pack: keyboard stays silent");
     let soft = pack::load(&dir.join("soft-click.zip")).unwrap();
     assert!(soft.pick(crate::keys::MOUSE_MIDDLE, true, 0).is_some());
     assert!(gpro.defines_mouse() && !gpro.defines_keyboard());
+    assert_eq!(keys::from_name("MouseWheelUp"), Some(keys::MOUSE_WHEEL_UP));
+    assert_eq!(keys::from_name("MouseWheelDown"), Some(keys::MOUSE_WHEEL_DOWN));
     let kb = pack::load(&dir.join("Creamy-Thock.zip")).unwrap();
     assert!(kb.defines_keyboard() && !kb.defines_mouse());
     assert!(kb.pick(crate::keys::MOUSE_LEFT, true, 0).is_none(), "keyboard pack: clicks stay silent");

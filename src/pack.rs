@@ -62,7 +62,7 @@ impl Pack {
     }
 
     pub fn defines_mouse(&self) -> bool {
-        let range = keys::MOUSE_LEFT as usize..=keys::MOUSE_MIDDLE as usize;
+        let range = keys::MOUSE_LEFT as usize..=keys::MOUSE_WHEEL_DOWN as usize;
         self.down[range.clone()].iter().chain(&self.up[range]).any(|l| !l.is_empty())
     }
 }

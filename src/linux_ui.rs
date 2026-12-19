@@ -745,8 +745,8 @@ pub fn run(
     // pkill (SIGTERM) is how the launcher restarts us; quit cleanly on it
     // (and Ctrl+C in a terminal) instead of lingering windowless.
     let app_term = app.clone();
-    gtk4::glib::unix::signal_add_once(libc::SIGTERM, move || app_term.quit());
+    gtk4::glib::source::unix_signal_add_local_once(libc::SIGTERM, move || app_term.quit());
     let app_int = app.clone();
-    gtk4::glib::unix::signal_add_once(libc::SIGINT, move || app_int.quit());
+    gtk4::glib::source::unix_signal_add_local_once(libc::SIGINT, move || app_int.quit());
     let _ = app.run();
 }
