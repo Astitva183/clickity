@@ -4,6 +4,9 @@ Keyboard sounds from sound pack `.zip` files.
 
 ## Idle Memory: <10 MB | Installer Size: <2MB | CPU Usage: <1% (on heavy typing)>
 
+<img width="917" height="791" alt="image" src="https://github.com/user-attachments/assets/e6bf86fd-4a6e-4bdf-ac33-0699937ca782" />
+
+
 ## Download
 Get the latest installer from the [Releases page](https://github.com/frypan05/clickity/releases/latest):
 
