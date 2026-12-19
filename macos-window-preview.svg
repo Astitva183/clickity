@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="872" viewBox="0 0 920 872" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <!-- Keyboard glyph used for the menu-bar status item. -->
+    <g id="kbd">
+      <rect x="0.8" y="0.8" width="26.4" height="16.4" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/>
+      <g fill="currentColor">
+        <rect x="4.4" y="4.4" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="9.1" y="4.4" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="13.8" y="4.4" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="18.5" y="4.4" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="4.4" y="8.2" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="9.1" y="8.2" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="13.8" y="8.2" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="18.5" y="8.2" width="3.2" height="2.4" rx="0.9"/>
+        <rect x="6.6" y="12" width="14.8" height="2.2" rx="1.1"/>
+      </g>
+    </g>
+    <g id="switch-on">
+      <rect width="40" height="22" rx="11" fill="#0A84FF"/>
+      <circle cx="29" cy="11" r="9" fill="#ffffff"/>
+    </g>
+    <g id="switch-off">
+      <rect width="40" height="22" rx="11" fill="#39393D"/>
+      <circle cx="11" cy="11" r="9" fill="#ffffff"/>
+    </g>
+  </defs>
+
+  <rect width="920" height="872" fill="#0b0b0c"/>
+
+  <!-- menu bar -->
+  <rect x="0" y="0" width="920" height="26" fill="#1d1d1f"/>
+  <text x="20" y="18" font-size="13" font-weight="600" fill="#e9e9ec">Finder</text>
+  <g color="#e9e9ec">
+    <rect x="692" y="3" width="44" height="20" rx="5" fill="#ffffff" opacity="0.12"/>
+    <g transform="translate(700,4)"><use href="#kbd"/></g>
+    <g transform="translate(756,13)" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+      <path d="M-6 -2a9 9 0 0 1 12 0"/>
+      <path d="M-3 1.5a5 5 0 0 1 6 0"/>
+      <circle cx="0" cy="4.6" r="1.2" fill="currentColor" stroke="none"/>
+    </g>
+    <g transform="translate(786,10)" stroke="currentColor" stroke-width="1.4" fill="none">
+      <rect x="0" y="0" width="21" height="11" rx="3"/>
+      <rect x="2.5" y="2.5" width="13" height="6" rx="1.5" fill="currentColor" stroke="none"/>
+      <rect x="22" y="3.5" width="2" height="4" rx="1" fill="currentColor" stroke="none"/>
+    </g>
+    <g transform="translate(826,8)" stroke="currentColor" stroke-width="1.3" fill="none">
+      <rect x="0" y="0" width="18" height="7" rx="3.5"/>
+      <circle cx="13.5" cy="3.5" r="2" fill="currentColor" stroke="none"/>
+      <rect x="0" y="9" width="18" height="7" rx="3.5"/>
+      <circle cx="4.5" cy="12.5" r="2" fill="currentColor" stroke="none"/>
+    </g>
+  </g>
+
+  <!-- window -->
+  <g transform="translate(0,38)">
+    <rect x="0" y="0" width="920" height="828" rx="10" fill="#151514"/>
+
+    <!-- title bar -->
+    <rect x="0" y="0" width="920" height="28" rx="10" fill="#1b1b1a"/>
+    <rect x="0" y="14" width="920" height="14" fill="#1b1b1a"/>
+    <circle cx="18" cy="14" r="6" fill="#ff5f57"/>
+    <circle cx="38" cy="14" r="6" fill="#febc2e"/>
+    <circle cx="58" cy="14" r="6" fill="#28c840"/>
+    <rect x="424" y="6" width="16" height="16" rx="4" fill="#E9E4D8"/>
+    <rect x="428" y="10" width="8" height="6" rx="1.5" fill="#B9AE93"/>
+    <text x="448" y="17" font-size="13" font-weight="600" fill="#E8E8EA">Clickity</text>
+
+    <!-- content -->
+    <g transform="translate(0,28)">
+
+      <!-- sidebar -->
+      <text x="24" y="54" font-size="24" font-weight="800" fill="#EFEEEA" letter-spacing="-0.5">clickity.</text>
+      <rect x="184" y="0" width="1" height="800" fill="#282826"/>
+      <line x1="24" y1="157" x2="40" y2="157" stroke="#EFEEEA" stroke-width="1"/>
+      <text x="50" y="162" font-size="15" font-weight="500" fill="#EFEEEA">general</text>
+      <line x1="24" y1="193" x2="34" y2="193" stroke="#5F5E5A" stroke-width="1"/>
+      <text x="50" y="198" font-size="15" font-weight="500" fill="#5F5E5A">about</text>
+      <text x="24" y="770" font-size="13" fill="#5F5E5A">1.0.14</text>
+
+      <!-- heading -->
+      <text x="232" y="96" font-size="58" font-weight="800" fill="#EFEEEA" letter-spacing="-2">general.</text>
+
+      <!-- sound -->
+      <text x="232" y="159" font-size="12" fill="#5F5E5A">sound</text>
+
+      <text x="340" y="163" font-size="15" font-weight="600" fill="#EFEEEA">Keyboard pack</text>
+      <text x="340" y="182" font-size="13" fill="#A3A29D">Apex-Pro-TKL-Blue</text>
+      <text x="340" y="222" font-size="13" fill="#A3A29D">/Users/daksh/Downloads/Apex-Pro-TKL-Blue.zip</text>
+      <g>
+        <rect x="760" y="170" width="112" height="28" rx="6" fill="#3A3A3C" stroke="#5C5C5E"/>
+        <text x="816" y="188" font-size="13" font-weight="500" fill="#F2F2F7" text-anchor="middle">Choose ZIP</text>
+      </g>
+
+      <rect x="340" y="232" width="532" height="1" fill="#282826"/>
+      <text x="340" y="259" font-size="15" font-weight="600" fill="#EFEEEA">Mouse pack</text>
+      <text x="340" y="278" font-size="13" fill="#A3A29D">G-PRO-Mouse</text>
+      <text x="340" y="318" font-size="13" fill="#A3A29D">/Users/daksh/Downloads/G-PRO-Mouse.zip</text>
+      <g>
+        <rect x="760" y="266" width="112" height="28" rx="6" fill="#3A3A3C" stroke="#5C5C5E"/>
+        <text x="816" y="284" font-size="13" font-weight="500" fill="#F2F2F7" text-anchor="middle">Choose ZIP</text>
+      </g>
+
+      <rect x="340" y="328" width="532" height="1" fill="#282826"/>
+      <text x="340" y="357" font-size="15" font-weight="600" fill="#EFEEEA">Volume</text>
+      <text x="340" y="376" font-size="13" fill="#A3A29D">How loud key presses play.</text>
+      <line x1="632" y1="392" x2="820" y2="392" stroke="#48484A" stroke-width="4" stroke-linecap="round"/>
+      <line x1="632" y1="392" x2="698" y2="392" stroke="#0A84FF" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="698" cy="392" r="8" fill="#ffffff"/>
+      <text x="872" y="397" font-size="13" fill="#A3A29D" text-anchor="end">70</text>
+
+      <!-- playback -->
+      <text x="232" y="455" font-size="12" fill="#5F5E5A">playback</text>
+      <text x="340" y="461" font-size="15" font-weight="600" fill="#EFEEEA">Mute</text>
+      <text x="340" y="480" font-size="13" fill="#A3A29D">Silence key sounds without unloading the pack.</text>
+      <g transform="translate(830,457)"><use href="#switch-off"/></g>
+
+      <!-- startup -->
+      <text x="232" y="555" font-size="12" fill="#5F5E5A">startup</text>
+      <text x="340" y="565" font-size="15" font-weight="600" fill="#EFEEEA">Start with macOS</text>
+      <text x="340" y="584" font-size="13" fill="#A3A29D">Open Clickity when you sign in.</text>
+      <g transform="translate(830,561)"><use href="#switch-on"/></g>
+
+      <!-- updates -->
+      <text x="232" y="659" font-size="12" fill="#5F5E5A">updates</text>
+      <text x="340" y="669" font-size="15" font-weight="600" fill="#EFEEEA">Check automatically</text>
+      <text x="340" y="688" font-size="13" fill="#A3A29D">Daily, except on metered connections.</text>
+      <g transform="translate(830,665)"><use href="#switch-on"/></g>
+
+      <rect x="340" y="712" width="532" height="1" fill="#282826"/>
+      <text x="340" y="741" font-size="15" font-weight="600" fill="#EFEEEA">Update status</text>
+      <text x="340" y="760" font-size="13" fill="#A3A29D">Up to date. Checked 4 hours ago.</text>
+      <g>
+        <rect x="760" y="734" width="112" height="28" rx="6" fill="#3A3A3C" stroke="#5C5C5E"/>
+        <text x="816" y="752" font-size="13" font-weight="500" fill="#F2F2F7" text-anchor="middle">Check again</text>
+      </g>
+
+    </g>
+  </g>
+</svg>
