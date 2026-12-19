@@ -4,10 +4,11 @@
 use crate::audio::{self, Msg, VOLUME};
 use crate::{keys, pack};
 use std::fs::{File, OpenOptions};
+use std::path::PathBuf;
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::sync::{atomic::Ordering, mpsc::Sender, Arc};
+use std::sync::{atomic::{AtomicBool, Ordering}, mpsc::Sender, Arc};
 use std::time::Duration;
 
 const USAGE: &str = "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
@@ -68,15 +69,17 @@ fn devices() -> (Vec<File>, bool) {
     (found, denied)
 }
 
-fn listen(tx: Sender<Msg>) {
+fn listen(tx: Sender<Msg>, muted: Arc<AtomicBool>) {
     let watch = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     unsafe { libc::inotify_add_watch(watch, c"/dev/input".as_ptr(), libc::IN_CREATE | libc::IN_ATTRIB) };
     loop {
         let (mut devices, denied) = devices();
         if devices.is_empty() {
             if denied {
+                // The window stays open and shows the fix; only the
+                // listener thread ends.
                 eprintln!("No permission to read the keyboard. Run:  sudo usermod -aG input $USER  then log out and in.");
-                std::process::exit(1);
+                return;
             }
             eprintln!("waiting for a keyboard or mouse...");
         }
@@ -108,7 +111,9 @@ fn listen(tx: Sender<Msg>) {
                     // type 1 = key/button; value 1 = press, 0 = release, 2 = auto-repeat (ignored)
                     if ev.type_ == 1 && ev.value < 2 {
                         if let Some(key) = mouse_button(ev.code).or_else(|| scancode(ev.code)) {
-                            let _ = tx.send(Msg::Key { key, pressed: ev.value == 1 });
+                            if !muted.load(Ordering::Relaxed) {
+                                let _ = tx.send(Msg::Key { key, pressed: ev.value == 1 });
+                            }
                         }
                     }
                 }
@@ -136,18 +141,29 @@ pub fn run() {
     // No pack on the command line: reuse the one chosen in an earlier run.
     let path = path.or_else(|| crate::persist::keyboard_pack().map(|p| p.into_os_string()));
     let mouse_path = mouse_path.or_else(|| crate::persist::mouse_pack().map(|p| p.into_os_string()));
-    let Some(path) = path else { return eprintln!("{USAGE}") };
-    let pack = match pack::load(path.as_ref()) {
-        Ok(p) => Arc::new(p),
-        Err(e) => {
-            eprintln!("error: {e}");
-            std::process::exit(1);
-        }
-    };
-    println!("{}: {} keys, {} sounds, {} KB of audio in memory", pack.name, pack.defined_keys(), pack.clips.len(), pack.pcm_bytes() / 1024);
+    // `--check` and `--demo` stay headless and need a pack argument (or a
+    // remembered one); the interactive UI opens even without one so the
+    // user can choose a pack in the window.
     if check {
-        return;
+        let Some(path) = path.as_ref().map(PathBuf::from) else { return eprintln!("{USAGE}") };
+        return match pack::load(&path) {
+            Ok(pack) => println!(
+                "{}: {} keys, {} sounds, {} KB of audio in memory",
+                pack.name,
+                pack.defined_keys(),
+                pack.clips.len(),
+                pack.pcm_bytes() / 1024
+            ),
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        };
     }
+    if demo && path.is_none() {
+        return eprintln!("{USAGE}");
+    }
+
     // Keep glibc from reserving a separate heap for every thread.
     #[cfg(target_env = "gnu")]
     unsafe {
@@ -155,17 +171,47 @@ pub fn run() {
         libc::malloc_trim(0);
     }
     let tx = audio::start();
-    if pack.defines_mouse() && !pack.defines_keyboard() {
-        crate::persist::remember_mouse(path.as_ref());
-        let _ = tx.send(Msg::LoadMouse(pack));
-    } else {
-        crate::persist::remember_keyboard(path.as_ref());
-        let _ = tx.send(Msg::LoadKb(pack));
+    let mut keyboard: Option<(PathBuf, String)> = None;
+    let mut mouse: Option<(PathBuf, String)> = None;
+    if let Some(path) = path.as_ref().map(PathBuf::from) {
+        match pack::load(&path) {
+            Ok(pack) => {
+                println!(
+                    "{}: {} keys, {} sounds, {} KB of audio in memory",
+                    pack.name,
+                    pack.defined_keys(),
+                    pack.clips.len(),
+                    pack.pcm_bytes() / 1024
+                );
+                let name = pack.name.clone();
+                let pack = Arc::new(pack);
+                if pack.defines_mouse() && !pack.defines_keyboard() {
+                    crate::persist::remember_mouse(&path);
+                    mouse = Some((path, name));
+                    let _ = tx.send(Msg::LoadMouse(pack));
+                } else {
+                    crate::persist::remember_keyboard(&path);
+                    keyboard = Some((path, name));
+                    let _ = tx.send(Msg::LoadKb(pack));
+                }
+            }
+            Err(e) => {
+                if demo {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+                eprintln!("error: {e}");
+            }
+        }
     }
     if let Some(mpath) = &mouse_path {
-        match pack::load(mpath.as_ref()) {
+        let mpath = PathBuf::from(mpath);
+        match pack::load(&mpath) {
             Ok(mp) => {
-                crate::persist::remember_mouse(mpath.as_ref());
+                crate::persist::remember_mouse(&mpath);
+                if mouse.is_none() {
+                    mouse = Some((mpath, mp.name.clone()));
+                }
                 let _ = tx.send(Msg::LoadMouse(Arc::new(mp)));
             }
             Err(e) => eprintln!("error: {e}"),
@@ -184,5 +230,13 @@ pub fn run() {
             std::thread::park();
         }
     }
-    listen(tx);
+
+    // Interactive: evdev on its own thread, GTK window + tray on the main
+    // thread. Closing the window hides to the tray; the tray menu (or
+    // Ctrl+Q in the window) quits.
+    let muted = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let listen_tx = tx.clone();
+    let listen_muted = muted.clone();
+    std::thread::spawn(move || listen(listen_tx, listen_muted));
+    crate::linux_ui::run(tx, keyboard, mouse, muted);
 }

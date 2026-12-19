@@ -135,40 +135,51 @@ fn mouse_button(button: Button) -> Option<u8> {
 /// user where to grant Accessibility, instead of dying with no window.
 fn grab_forever(tx: std::sync::mpsc::Sender<Msg>) {
     // `grab` needs an `Fn` callback, so the held-key flags use atomics instead of `&mut`.
-    let held: [AtomicBool; 256] = std::array::from_fn(|_| AtomicBool::new(false));
-    let callback = move |event: Event| -> Option<Event> {
-        let (code, pressed) = match &event.event_type {
-            EventType::KeyPress(key) => match sound_key(*key) {
-                Some(code) => (code, true),
-                None => return Some(event),
-            },
-            EventType::KeyRelease(key) => match sound_key(*key) {
-                Some(code) => (code, false),
-                None => return Some(event),
-            },
-            EventType::ButtonPress(button) => match mouse_button(*button) {
-                Some(code) => (code, true),
-                None => return Some(event),
-            },
-            EventType::ButtonRelease(button) => match mouse_button(*button) {
-                Some(code) => (code, false),
-                None => return Some(event),
-            },
-            _ => return Some(event),
-        };
-        let repeat = held[code as usize].swap(pressed, Ordering::Relaxed) && pressed;
-        if !repeat && !crate::macos_ui::MUTED.load(Ordering::Relaxed) {
-            let _ = tx.send(Msg::Key { key: code, pressed });
+    let held: Arc<[AtomicBool; 256]> =
+        Arc::new(std::array::from_fn(|_| AtomicBool::new(false)));
+    let mut warned = false;
+    loop {
+        let callback_held = held.clone();
+        let callback_tx = tx.clone();
+        match grab(move |event: Event| -> Option<Event> {
+            let (code, pressed) = match &event.event_type {
+                EventType::KeyPress(key) => match sound_key(*key) {
+                    Some(code) => (code, true),
+                    None => return Some(event),
+                },
+                EventType::KeyRelease(key) => match sound_key(*key) {
+                    Some(code) => (code, false),
+                    None => return Some(event),
+                },
+                EventType::ButtonPress(button) => match mouse_button(*button) {
+                    Some(code) => (code, true),
+                    None => return Some(event),
+                },
+                EventType::ButtonRelease(button) => match mouse_button(*button) {
+                    Some(code) => (code, false),
+                    None => return Some(event),
+                },
+                _ => return Some(event),
+            };
+            let repeat = callback_held[code as usize].swap(pressed, Ordering::Relaxed) && pressed;
+            if !repeat && !crate::macos_ui::MUTED.load(Ordering::Relaxed) {
+                let _ = callback_tx.send(Msg::Key { key: code, pressed });
+            }
+            Some(event)
+        }) {
+            Ok(()) => warned = false,
+            Err(error) if !warned => {
+                eprintln!(
+                    "keyboard monitoring failed: {error:?}\nAllow Clickity in System Settings > Privacy & Security > Accessibility; monitoring will retry automatically."
+                );
+                warned = true;
+            }
+            Err(_) => {}
         }
-        Some(event)
-    };
-    if let Err(error) = grab(callback) {
-        eprintln!(
-            "keyboard monitoring failed: {error:?}\nAllow Clickity in System Settings > Privacy & Security > Accessibility, then restart it."
-        );
-        loop {
-            std::thread::park();
+        for key in held.iter() {
+            key.store(false, Ordering::Relaxed);
         }
+        std::thread::sleep(Duration::from_secs(2));
     }
 }
 

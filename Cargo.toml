@@ -1,6 +1,6 @@
 [package]
 name = "clickity"
-version = "1.0.11"
+version = "1.0.12"
 edition = "2021"
 
 [dependencies]
@@ -21,6 +21,8 @@ windows-sys = { version = "0.59", features = [
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+gtk4 = "0.9"
+ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 rdev = { version = "0.5.3", features = ["unstable_grab"] }

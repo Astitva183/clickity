@@ -40,4 +40,4 @@ Name: "{group}\Clickity"; Filename: "{app}\clickity.exe"
 Name: "{autodesktop}\Clickity"; Filename: "{app}\clickity.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\clickity.exe"; Description: "Launch Clickity"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\clickity.exe"; Description: "Launch Clickity"; Flags: nowait postinstall

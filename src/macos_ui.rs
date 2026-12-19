@@ -688,7 +688,7 @@ fn show_accessibility_alert(mtm: MainThreadMarker) {
     let alert = objc2_app_kit::NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str("Allow Clickity to hear your keys"));
     alert.setInformativeText(&NSString::from_str(
-        "Keyboard sounds need Accessibility permission. Enable Clickity in System Settings > Privacy & Security > Accessibility, then restart Clickity. If Clickity is already listed there, select it and click \u{2212} to remove it, then click + and choose Clickity in Applications — an updated app needs its entry refreshed.",
+        "Keyboard sounds need Accessibility permission. Enable Clickity in System Settings > Privacy & Security > Accessibility; Clickity will retry monitoring automatically. If Clickity is already listed there, select it and click \u{2212} to remove it, then click + and choose Clickity in Applications — an updated app may need its entry refreshed.",
     ));
     alert.addButtonWithTitle(&NSString::from_str("Open Accessibility Settings"));
     alert.addButtonWithTitle(&NSString::from_str("Later"));

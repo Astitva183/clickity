@@ -41,6 +41,7 @@ Clickity supports keyboard packs in Mechvibes 2 (`single` and `multi`) and Mechv
 3. The tray icon (near the clock) has: open another pack, mute, volume, start with Windows, quit.
 
 The selected pack name and its location are shown in the app. The chosen keyboard and mouse packs are remembered, so quitting (window close keeps it in the tray; tray **Quit** exits) and relaunching reloads the same packs. Volume and update settings reset on restart.
+When an update is available, choose **Download**; Clickity closes for installation and should reopen automatically afterward.
 
 - SmartScreen may warn because the exe is unsigned ("More info" then "Run anyway").
 - Windows does not pass keys typed into "Run as administrator" windows to normal apps, so those are silent.
@@ -49,14 +50,14 @@ The selected pack name and its location are shown in the app. The chosen keyboar
 1. Open the `.dmg` and drag **Clickity** onto **Applications**.
 2. The first time, right-click Clickity in Applications and choose **Open** (the app is not notarized, so a plain double-click is blocked once).
 3. Clickity opens its window and a **Clickity** item appears in the menu bar (no Dock icon). Choose your sound pack `.zip` with **Choose ZIP** in the window or **Open keyboard pack...** in the menu-bar menu.
-4. Allow Clickity under **System Settings > Privacy & Security > Accessibility** so it can hear key presses, then open it again.
+4. Allow Clickity under **System Settings > Privacy & Security > Accessibility** so it can hear key presses. Monitoring retries automatically after permission is granted; if macOS still reports it as untrusted after an update, remove and re-add Clickity in that settings list.
 
 The window has the same rows as on Windows: keyboard/mouse pack, volume, mute, **Start with macOS** (a LaunchAgent), automatic update checks and update status. The menu-bar menu mirrors the Windows tray menu, ending in **Quit Clickity**. Quitting never loses your selection: the chosen packs are remembered and reload on the next launch. The app does not record or send typed text.
 
 ## Linux
 Debian/Ubuntu/Mint: `sudo apt install ./Clickity-linux-amd64.deb`
 Fedora: `sudo dnf install ./Clickity-linux-x86_64.rpm`
-Arch, Zorin and anything else: download `Clickity-linux-x86_64.AppImage`, then `chmod +x Clickity-linux-x86_64.AppImage` and run it (needs FUSE; Arch: `sudo pacman -S fuse2`).
+Arch, Zorin and anything else: download `Clickity-linux-x86_64.AppImage`, then `chmod +x Clickity-linux-x86_64.AppImage` and run it. The AppImage needs FUSE and a GTK 4 runtime; on Arch: `sudo pacman -S fuse2 gtk4`. The window opens at launch. A tray icon also requires a StatusNotifier/AppIndicator host; GNOME may need an extension.
 
 Then, for every Linux install:
 1. Allow reading the keyboard once: `sudo usermod -aG input $USER`, then log out and in. Note that this lets any program of yours read all keystrokes.

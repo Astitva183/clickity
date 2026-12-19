@@ -8,6 +8,8 @@ mod persist;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod linux_ui;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
