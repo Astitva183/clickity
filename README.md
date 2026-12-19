@@ -15,7 +15,7 @@ Get the latest installer from the [Releases page](https://github.com/frypan05/cl
 
 ## Download and load a sound pack
 
-1. Visit [Clickity](https:// frypan05.github.io/clickity) and download a keyboard sound pack from the given list.
+1. Visit [Clickity](https://frypan05.github.io/clickity) and download a keyboard sound pack from the given list.
 2. Keep the pack as a `.zip` file. **Do not extract it.**
 3. Load that ZIP in Clickity:
    - **Windows:** Open Clickity from the Start menu and choose **Choose ZIP**. Clickity remembers the pack location, so leave the ZIP where it is.
