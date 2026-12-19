@@ -19,7 +19,7 @@ use objc2_app_kit::{
     NSStatusBar, NSSlider, NSTextAlignment, NSTextField, NSVariableStatusItemLength, NSView, NSWindow,
     NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
 
 use crate::audio::{Msg, VOLUME};
 use crate::{pack, persist};
@@ -658,6 +658,7 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
 }
 
 /// Without Accessibility trust the event tap gets nothing and every pack
@@ -666,11 +667,28 @@ fn accessibility_trusted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+/// The system prompt path: shows the standard "Clickity would like to
+/// control this computer" dialog and (re)registers this binary's identity
+/// in the Accessibility list. Toggling an existing entry in System
+/// Settings does not re-stamp an ad-hoc-signed binary after an update, so
+/// a grant can look enabled while the trust check still fails; this is
+/// the only API that refreshes it. True once the user allows.
+fn accessibility_trusted_with_prompt() -> bool {
+    let key = NSString::from_str("AXTrustedCheckOptionPrompt");
+    let options = unsafe {
+        NSDictionary::<NSString, NSNumber>::dictionaryWithObject_forKey(
+            &NSNumber::new_bool(true),
+            ProtocolObject::from_ref(&*key),
+        )
+    };
+    unsafe { AXIsProcessTrustedWithOptions(options.as_ref() as *const NSDictionary<NSString, NSNumber> as *const std::ffi::c_void) }
+}
+
 fn show_accessibility_alert(mtm: MainThreadMarker) {
     let alert = objc2_app_kit::NSAlert::new(mtm);
     alert.setMessageText(&NSString::from_str("Allow Clickity to hear your keys"));
     alert.setInformativeText(&NSString::from_str(
-        "Keyboard sounds need Accessibility permission. Enable Clickity in System Settings > Privacy & Security > Accessibility, then restart Clickity.",
+        "Keyboard sounds need Accessibility permission. Enable Clickity in System Settings > Privacy & Security > Accessibility, then restart Clickity. If Clickity is already listed there, select it and click \u{2212} to remove it, then click + and choose Clickity in Applications — an updated app needs its entry refreshed.",
     ));
     alert.addButtonWithTitle(&NSString::from_str("Open Accessibility Settings"));
     alert.addButtonWithTitle(&NSString::from_str("Later"));
@@ -758,7 +776,10 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
     if update_state().lock().unwrap().auto {
         spawn_update_check();
     }
-    if !accessibility_trusted() {
+    // Plain check first (silent when already trusted); if that fails, the
+    // system prompt re-registers this build. Only if the user declines
+    // both paths do we show the explanatory alert.
+    if !accessibility_trusted() && !accessibility_trusted_with_prompt() {
         show_accessibility_alert(mtm);
     }
 

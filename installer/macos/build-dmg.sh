@@ -9,8 +9,11 @@ STAGE="$(mktemp -d)"
 APP="$STAGE/dmg/Clickity.app"
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/clickity-bin"
-cp "$HERE/launcher.sh" "$APP/Contents/MacOS/Clickity"
+# The signed binary itself is the bundle executable (CFBundleExecutable in
+# Info.plist). A shell-script entry point muddles TCC identity: the
+# Accessibility grant in System Settings then never matches the process
+# that actually creates the event tap, so the tap stays dead.
+cp "$BIN" "$APP/Contents/MacOS/Clickity"
 chmod 755 "$APP/Contents/MacOS/"*
 sed "s/@VERSION@/$VERSION/g" "$HERE/Info.plist" > "$APP/Contents/Info.plist"
 [ -n "$ICNS" ] && [ -f "$ICNS" ] && cp "$ICNS" "$APP/Contents/Resources/Clickity.icns"

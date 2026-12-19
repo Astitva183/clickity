@@ -172,6 +172,31 @@ fn grab_forever(tx: std::sync::mpsc::Sender<Msg>) {
     }
 }
 
+/// The .app bundle containing this binary, when running from one.
+fn bundle_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let mut cur: Option<&std::path::Path> = Some(&exe);
+    while let Some(p) = cur {
+        if p.extension().is_some_and(|e| e == "app") {
+            return Some(p.to_path_buf());
+        }
+        cur = p.parent();
+    }
+    None
+}
+
+/// Another Clickity process already running (by bundle executable name)?
+fn another_instance_running() -> bool {
+    let Some(out) = std::process::Command::new("/usr/bin/pgrep").arg("-x").arg("Clickity").output().ok() else {
+        return false;
+    };
+    out.status.success()
+        && String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .filter_map(|l| l.trim().parse::<u32>().ok())
+            .any(|pid| pid != std::process::id())
+}
+
 pub fn run() {
     let mut args = std::env::args_os().skip(1);
     let (mut path, mut demo, mut check, mut mouse_path) = (None::<PathBuf>, false, false, None::<PathBuf>);
@@ -250,6 +275,15 @@ pub fn run() {
     // Interactive run: the menu-bar item and the Clickity window. A pack
     // passed on the command line wins; otherwise the pack chosen in an
     // earlier run is reloaded, so quitting never loses the selection.
+    // A second launch from Finder normally becomes a reopen event, but if
+    // a stale instance is somehow bypassed, wake the running one instead
+    // of starting a duplicate event tap.
+    if let Some(bundle) = bundle_path() {
+        if another_instance_running() {
+            let _ = std::process::Command::new("/usr/bin/open").arg("-a").arg(&bundle).status();
+            return;
+        }
+    }
     let tx = audio::start();
     let mut keyboard: Option<(PathBuf, String)> = None;
     let mut mouse: Option<(PathBuf, String)> = None;
