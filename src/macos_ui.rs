@@ -21,7 +21,7 @@ use objc2_app_kit::{
     NSScreen, NSStatusBar, NSSlider, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition,
     NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL};
 
 use crate::audio::{Msg, VOLUME};
 use crate::{pack, persist};
@@ -394,8 +394,15 @@ define_class!(
                 }
                 return;
             }
-            run_one_check();
-            self.refresh_labels();
+            // The network check runs off the main thread; the tick timer
+            // picks its result up, so the window never freezes.
+            spawn_update_check();
+            self.refresh_status();
+        }
+
+        #[unsafe(method(tick:))]
+        fn tick(&self, _timer: Option<&AnyObject>) {
+            self.refresh_status();
         }
 
         #[unsafe(method(openStiki:))]
@@ -430,7 +437,6 @@ define_class!(
     unsafe impl NSMenuDelegate for Target {
         #[unsafe(method(menuNeedsUpdate:))]
         fn menu_needs_update(&self, menu: &NSMenu) {
-            self.refresh_labels();
             fill_menu(self, menu);
         }
     }
@@ -502,18 +508,6 @@ impl Target {
         let none = "No mouse pack loaded.".to_string();
         set_text(&iv.mouse_name, &iv.mouse.borrow().as_ref().map(|(_, n)| n.clone()).unwrap_or(none));
         set_text(&iv.mouse_path, &iv.mouse.borrow().as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default());
-        set_text(&iv.update_text, &update_hint());
-        {
-            let s = update_state().lock().unwrap();
-            let title = match s.state {
-                UPD_AVAILABLE => "Download",
-                UPD_CHECKING => "Checking…",
-                _ => "Check again",
-            };
-            if let Some(b) = iv.update_button.borrow().as_ref() {
-                b.setTitle(&NSString::from_str(title));
-            }
-        }
         set_switch(&iv.mute_box, MUTED.load(Ordering::Relaxed));
         set_switch(&iv.startup_box, launch_agent_on());
         set_switch(&iv.auto_box, update_state().lock().unwrap().auto);
@@ -522,6 +516,24 @@ impl Target {
             s.setDoubleValue(v as f64);
         }
         set_text(&iv.volume_value, &v.to_string());
+        self.refresh_status();
+    }
+
+    /// The parts that change on their own: update check and permission.
+    fn refresh_status(&self) {
+        let iv = self.ivars();
+        set_text(&iv.update_text, &update_hint());
+        {
+            let state = update_state().lock().unwrap().state;
+            let title = match state {
+                UPD_AVAILABLE => "Download",
+                UPD_CHECKING => "Checking…",
+                _ => "Check again",
+            };
+            if let Some(b) = iv.update_button.borrow().as_ref() {
+                b.setTitle(&NSString::from_str(title));
+            }
+        }
         set_text(&iv.permission_text, permission_hint());
         if let Some(f) = iv.permission_text.borrow().as_ref() {
             f.setTextColor(Some(&permission_tint()));
@@ -1089,6 +1101,17 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
     if update_state().lock().unwrap().auto {
         spawn_update_check();
     }
+    // Keep the update and permission labels live (the update check runs on a
+    // worker thread and the tap may start working after a grant).
+    let timer = unsafe {
+        NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
+            1.0,
+            &target,
+            sel!(tick:),
+            None,
+            true,
+        )
+    };
     // A grant from an older build never matches this one: ad-hoc signatures
     // change with every release, so the Accessibility toggle can look on
     // while this process is untrusted. Clear the stale entry, then let
@@ -1105,7 +1128,7 @@ pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String
 
     // Kept alive for as long as the app runs: dropping the status item or
     // its menu/target would take the menu-bar icon with it.
-    let _keep = (&target, &menu, &item, &main_menu);
+    let _keep = (&target, &menu, &item, &main_menu, &timer);
     app.run();
     std::process::exit(0)
 }

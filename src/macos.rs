@@ -2,190 +2,275 @@
 
 use crate::audio::{self, Msg, VOLUME};
 use crate::{keys, pack};
-use rdev::{grab, Button, Event, EventType, Key};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
 const USAGE: &str = "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
 
-fn sound_key(key: Key) -> Option<u8> {
-    let name = match key {
-        Key::Escape => "Escape",
-        Key::Num1 => "Digit1",
-        Key::Num2 => "Digit2",
-        Key::Num3 => "Digit3",
-        Key::Num4 => "Digit4",
-        Key::Num5 => "Digit5",
-        Key::Num6 => "Digit6",
-        Key::Num7 => "Digit7",
-        Key::Num8 => "Digit8",
-        Key::Num9 => "Digit9",
-        Key::Num0 => "Digit0",
-        Key::Minus => "Minus",
-        Key::Equal => "Equal",
-        Key::Backspace => "Backspace",
-        Key::Tab => "Tab",
-        Key::KeyQ => "KeyQ",
-        Key::KeyW => "KeyW",
-        Key::KeyE => "KeyE",
-        Key::KeyR => "KeyR",
-        Key::KeyT => "KeyT",
-        Key::KeyY => "KeyY",
-        Key::KeyU => "KeyU",
-        Key::KeyI => "KeyI",
-        Key::KeyO => "KeyO",
-        Key::KeyP => "KeyP",
-        Key::LeftBracket => "BracketLeft",
-        Key::RightBracket => "BracketRight",
-        Key::Return => "Enter",
-        Key::ControlLeft => "ControlLeft",
-        Key::KeyA => "KeyA",
-        Key::KeyS => "KeyS",
-        Key::KeyD => "KeyD",
-        Key::KeyF => "KeyF",
-        Key::KeyG => "KeyG",
-        Key::KeyH => "KeyH",
-        Key::KeyJ => "KeyJ",
-        Key::KeyK => "KeyK",
-        Key::KeyL => "KeyL",
-        Key::SemiColon => "Semicolon",
-        Key::Quote => "Quote",
-        Key::BackQuote => "Backquote",
-        Key::ShiftLeft => "ShiftLeft",
-        Key::BackSlash => "Backslash",
-        Key::KeyZ => "KeyZ",
-        Key::KeyX => "KeyX",
-        Key::KeyC => "KeyC",
-        Key::KeyV => "KeyV",
-        Key::KeyB => "KeyB",
-        Key::KeyN => "KeyN",
-        Key::KeyM => "KeyM",
-        Key::Comma => "Comma",
-        Key::Dot => "Period",
-        Key::Slash => "Slash",
-        Key::ShiftRight => "ShiftRight",
-        Key::KpMultiply => "NumpadMultiply",
-        Key::Alt => "AltLeft",
-        Key::Space => "Space",
-        Key::CapsLock => "CapsLock",
-        Key::F1 => "F1",
-        Key::F2 => "F2",
-        Key::F3 => "F3",
-        Key::F4 => "F4",
-        Key::F5 => "F5",
-        Key::F6 => "F6",
-        Key::F7 => "F7",
-        Key::F8 => "F8",
-        Key::F9 => "F9",
-        Key::F10 => "F10",
-        Key::NumLock => "NumLock",
-        Key::ScrollLock => "ScrollLock",
-        Key::Kp7 => "Numpad7",
-        Key::Kp8 => "Numpad8",
-        Key::Kp9 => "Numpad9",
-        Key::KpMinus => "NumpadSubtract",
-        Key::Kp4 => "Numpad4",
-        Key::Kp5 => "Numpad5",
-        Key::Kp6 => "Numpad6",
-        Key::KpPlus => "NumpadAdd",
-        Key::Kp1 => "Numpad1",
-        Key::Kp2 => "Numpad2",
-        Key::Kp3 => "Numpad3",
-        Key::Kp0 => "Numpad0",
-        Key::KpDelete => "NumpadDecimal",
-        Key::IntlBackslash => "IntlBackslash",
-        Key::F11 => "F11",
-        Key::F12 => "F12",
-        Key::KpReturn => "NumpadEnter",
-        Key::ControlRight => "ControlRight",
-        Key::KpDivide => "NumpadDivide",
-        Key::PrintScreen => "PrintScreen",
-        Key::AltGr => "AltRight",
-        Key::Pause => "Pause",
-        Key::Home => "Home",
-        Key::UpArrow => "ArrowUp",
-        Key::PageUp => "PageUp",
-        Key::LeftArrow => "ArrowLeft",
-        Key::RightArrow => "ArrowRight",
-        Key::End => "End",
-        Key::DownArrow => "ArrowDown",
-        Key::PageDown => "PageDown",
-        Key::Insert => "Insert",
-        Key::Delete => "Delete",
-        Key::MetaLeft => "MetaLeft",
-        Key::MetaRight => "MetaRight",
+/// macOS virtual key codes (HIToolbox `Events.h`) mapped to the
+/// browser-style key names sound packs use.
+fn key_name(code: u16) -> Option<&'static str> {
+    Some(match code {
+        0x00 => "KeyA", 0x01 => "KeyS", 0x02 => "KeyD", 0x03 => "KeyF", 0x04 => "KeyH",
+        0x05 => "KeyG", 0x06 => "KeyZ", 0x07 => "KeyX", 0x08 => "KeyC", 0x09 => "KeyV",
+        0x0B => "KeyB", 0x0C => "KeyQ", 0x0D => "KeyW", 0x0E => "KeyE", 0x0F => "KeyR",
+        0x10 => "KeyY", 0x11 => "KeyT", 0x12 => "Digit1", 0x13 => "Digit2", 0x14 => "Digit3",
+        0x15 => "Digit4", 0x16 => "Digit6", 0x17 => "Digit5", 0x18 => "Equal", 0x19 => "Digit9",
+        0x1A => "Digit7", 0x1B => "Minus", 0x1C => "Digit8", 0x1D => "Digit0", 0x1E => "BracketRight",
+        0x1F => "KeyO", 0x20 => "KeyU", 0x21 => "BracketLeft", 0x22 => "KeyI", 0x23 => "KeyP",
+        0x24 => "Enter", 0x25 => "KeyL", 0x26 => "KeyJ", 0x27 => "Quote", 0x28 => "KeyK",
+        0x29 => "Semicolon", 0x2A => "Backslash", 0x2B => "Comma", 0x2C => "Slash", 0x2D => "KeyN",
+        0x2E => "KeyM", 0x2F => "Period", 0x30 => "Tab", 0x31 => "Space", 0x32 => "Backquote",
+        0x33 => "Backspace", 0x34 => "Enter", 0x35 => "Escape",
+        0x36 => "MetaRight", 0x37 => "MetaLeft", 0x38 => "ShiftLeft", 0x39 => "CapsLock",
+        0x3A => "AltLeft", 0x3B => "ControlLeft", 0x3C => "ShiftRight", 0x3D => "AltRight",
+        0x3E => "ControlRight",
+        0x41 => "NumpadDecimal", 0x43 => "NumpadMultiply", 0x45 => "NumpadAdd", 0x47 => "NumLock",
+        0x4B => "NumpadDivide", 0x4C => "NumpadEnter", 0x4E => "NumpadSubtract",
+        0x52 => "Numpad0", 0x53 => "Numpad1", 0x54 => "Numpad2", 0x55 => "Numpad3",
+        0x56 => "Numpad4", 0x57 => "Numpad5", 0x58 => "Numpad6", 0x59 => "Numpad7",
+        0x5B => "Numpad8", 0x5C => "Numpad9",
+        0x60 => "F5", 0x61 => "F6", 0x62 => "F7", 0x63 => "F3", 0x64 => "F8", 0x65 => "F9",
+        0x67 => "F11", 0x69 => "F13", 0x6A => "F16", 0x6B => "F14", 0x6D => "F10",
+        0x6E => "ContextMenu", 0x6F => "F12", 0x71 => "F15", 0x76 => "F4", 0x78 => "F2",
+        0x7A => "F1",
+        0x73 => "Home", 0x74 => "PageUp", 0x75 => "Delete", 0x77 => "End", 0x79 => "PageDown",
+        0x7B => "ArrowLeft", 0x7C => "ArrowRight", 0x7D => "ArrowDown", 0x7E => "ArrowUp",
         _ => return None,
-    };
-    keys::from_name(name)
-}
-
-fn mouse_button(button: Button) -> Option<u8> {
-    Some(match button {
-        Button::Left => keys::MOUSE_LEFT,
-        Button::Right => keys::MOUSE_RIGHT,
-        Button::Middle => keys::MOUSE_MIDDLE,
-        Button::Unknown(_) => return None,
     })
 }
 
-/// The event tap: blocks in `grab` (its own run loop) on the calling
-/// thread. On failure the UI stays open and the window's hint tells the
-/// user where to grant Accessibility, instead of dying with no window.
-fn grab_forever(tx: std::sync::mpsc::Sender<Msg>) {
-    // `grab` needs an `Fn` callback, so the held-key flags use atomics instead of `&mut`.
-    let held: Arc<[AtomicBool; 256]> =
-        Arc::new(std::array::from_fn(|_| AtomicBool::new(false)));
-    let mut warned = false;
-    loop {
-        let callback_held = held.clone();
-        let callback_tx = tx.clone();
-        match grab(move |event: Event| -> Option<Event> {
-            // An event arriving proves the tap is alive and permitted.
-            crate::macos_ui::TAP_FAILED.store(false, Ordering::Relaxed);
-            let (code, pressed) = match &event.event_type {
-                EventType::KeyPress(key) => match sound_key(*key) {
-                    Some(code) => (code, true),
-                    None => return Some(event),
-                },
-                EventType::KeyRelease(key) => match sound_key(*key) {
-                    Some(code) => (code, false),
-                    None => return Some(event),
-                },
-                EventType::ButtonPress(button) => match mouse_button(*button) {
-                    Some(code) => (code, true),
-                    None => return Some(event),
-                },
-                EventType::ButtonRelease(button) => match mouse_button(*button) {
-                    Some(code) => (code, false),
-                    None => return Some(event),
-                },
-                _ => return Some(event),
-            };
-            let repeat = callback_held[code as usize].swap(pressed, Ordering::Relaxed) && pressed;
-            if !repeat && !crate::macos_ui::MUTED.load(Ordering::Relaxed) {
-                let _ = callback_tx.send(Msg::Key { key: code, pressed });
-            }
-            Some(event)
-        }) {
-            Ok(()) => warned = false,
-            Err(error) if !warned => {
-                crate::macos_ui::TAP_FAILED.store(true, Ordering::Relaxed);
-                eprintln!(
-                    "keyboard monitoring failed: {error:?}\nAllow Clickity in System Settings > Privacy & Security > Accessibility; monitoring will retry automatically."
-                );
-                warned = true;
-            }
-            Err(_) => {}
-        }
-        for key in held.iter() {
-            key.store(false, Ordering::Relaxed);
-        }
-        std::thread::sleep(Duration::from_secs(2));
+fn sound_key(code: u16) -> Option<u8> {
+    key_name(code).and_then(keys::from_name)
+}
+
+fn mouse_button(number: i64) -> Option<u8> {
+    match number {
+        0 => Some(keys::MOUSE_LEFT),
+        1 => Some(keys::MOUSE_RIGHT),
+        2 => Some(keys::MOUSE_MIDDLE),
+        _ => None,
     }
 }
 
+/// The modifier bit a `flagsChanged` key code stands for.
+fn modifier_mask(code: u16) -> Option<u64> {
+    Some(match code {
+        0x38 | 0x3C => 1 << 17, // Shift
+        0x3B | 0x3E => 1 << 18, // Control
+        0x3A | 0x3D => 1 << 19, // Option
+        0x37 | 0x36 => 1 << 20, // Command
+        _ => return None,
+    })
+}
+
+/// The handful of CoreGraphics and CoreFoundation calls the tap needs.
+/// Clickity only reads the key code; the character conversion is what made
+/// rdev crash (see `run_tap`).
+mod ffi {
+    use std::ffi::c_void;
+
+    pub type CGEventRef = *mut c_void;
+    pub type CGEventTapProxy = *mut c_void;
+    pub type CFMachPortRef = *mut c_void;
+    pub type CFRunLoopSourceRef = *mut c_void;
+    pub type CFRunLoopRef = *mut c_void;
+    pub type CFRunLoopMode = *const c_void;
+    pub type CFAllocatorRef = *const c_void;
+
+    pub type CGEventTapCallBack = unsafe extern "C" fn(
+        proxy: CGEventTapProxy,
+        etype: u32,
+        event: CGEventRef,
+        user_info: *mut c_void,
+    ) -> CGEventRef;
+
+    pub const HID: u32 = 0;
+    pub const HEAD_INSERT: u32 = 0;
+    pub const OPTION_DEFAULT: u32 = 0;
+
+    pub const LEFT_MOUSE_DOWN: u32 = 1;
+    pub const LEFT_MOUSE_UP: u32 = 2;
+    pub const RIGHT_MOUSE_DOWN: u32 = 3;
+    pub const RIGHT_MOUSE_UP: u32 = 4;
+    pub const KEY_DOWN: u32 = 10;
+    pub const KEY_UP: u32 = 11;
+    pub const FLAGS_CHANGED: u32 = 12;
+    pub const OTHER_MOUSE_DOWN: u32 = 25;
+    pub const OTHER_MOUSE_UP: u32 = 26;
+    pub const TAP_DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
+    pub const TAP_DISABLED_BY_USER_INPUT: u32 = 0xFFFF_FFFF;
+
+    /// `kCGKeyboardEventKeycode`.
+    pub const KEYBOARD_KEYCODE: u32 = 9;
+    /// `kCGMouseEventButtonNumber`.
+    pub const MOUSE_BUTTON_NUMBER: u32 = 3;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        pub fn CGEventTapCreate(
+            tap: u32,
+            place: u32,
+            options: u32,
+            events_of_interest: u64,
+            callback: CGEventTapCallBack,
+            user_info: *mut c_void,
+        ) -> CFMachPortRef;
+        pub fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
+        pub fn CGEventGetFlags(event: CGEventRef) -> u64;
+        pub fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        pub fn CFMachPortCreateRunLoopSource(
+            allocator: CFAllocatorRef,
+            port: CFMachPortRef,
+            order: isize,
+        ) -> CFRunLoopSourceRef;
+        pub fn CFRunLoopAddSource(
+            rl: CFRunLoopRef,
+            source: CFRunLoopSourceRef,
+            mode: CFRunLoopMode,
+        );
+        pub fn CFRunLoopGetCurrent() -> CFRunLoopRef;
+        pub fn CFRunLoopRun();
+        pub static kCFRunLoopCommonModes: CFRunLoopMode;
+    }
+}
+
+// Only touched from the tap thread.
+static mut HELD: [bool; keys::SLOTS] = [false; keys::SLOTS];
+static mut TAP: ffi::CFMachPortRef = std::ptr::null_mut();
+
+fn send_key(tx: &std::sync::mpsc::Sender<Msg>, key: u8, pressed: bool) {
+    if !crate::macos_ui::MUTED.load(Ordering::Relaxed) {
+        let _ = tx.send(Msg::Key { key, pressed });
+    }
+}
+
+/// Records a press or release, ignoring auto-repeat. True when it changed.
+unsafe fn track(key: u8, pressed: bool) -> bool {
+    let held = &mut (*std::ptr::addr_of_mut!(HELD))[key as usize];
+    if *held == pressed {
+        return false;
+    }
+    *held = pressed;
+    true
+}
+
+unsafe extern "C" fn tap_callback(
+    _proxy: ffi::CGEventTapProxy,
+    etype: u32,
+    event: ffi::CGEventRef,
+    info: *mut std::ffi::c_void,
+) -> ffi::CGEventRef {
+    if etype == ffi::TAP_DISABLED_BY_TIMEOUT || etype == ffi::TAP_DISABLED_BY_USER_INPUT {
+        // The system switched the tap off (a slow callback or secure input).
+        // Turn it back on, or keys stay silent until a restart.
+        let tap = *std::ptr::addr_of!(TAP);
+        if !tap.is_null() {
+            ffi::CGEventTapEnable(tap, true);
+        }
+        return event;
+    }
+    crate::macos_ui::TAP_FAILED.store(false, Ordering::Relaxed);
+    let tx = &*(info as *const std::sync::mpsc::Sender<Msg>);
+    match etype {
+        ffi::KEY_DOWN | ffi::KEY_UP => {
+            let code = ffi::CGEventGetIntegerValueField(event, ffi::KEYBOARD_KEYCODE) as u16;
+            if let Some(key) = sound_key(code) {
+                let pressed = etype == ffi::KEY_DOWN;
+                if track(key, pressed) {
+                    send_key(tx, key, pressed);
+                }
+            }
+        }
+        ffi::FLAGS_CHANGED => {
+            let code = ffi::CGEventGetIntegerValueField(event, ffi::KEYBOARD_KEYCODE) as u16;
+            if let Some(key) = sound_key(code) {
+                let flags = ffi::CGEventGetFlags(event);
+                let held = &mut (*std::ptr::addr_of_mut!(HELD))[key as usize];
+                let pressed = match modifier_mask(code) {
+                    Some(mask) => flags & mask != 0,
+                    // Caps lock has no flag of its own to read here: alternate.
+                    None => !*held,
+                };
+                if *held != pressed {
+                    *held = pressed;
+                    send_key(tx, key, pressed);
+                }
+            }
+        }
+        ffi::LEFT_MOUSE_DOWN | ffi::LEFT_MOUSE_UP | ffi::RIGHT_MOUSE_DOWN
+        | ffi::RIGHT_MOUSE_UP | ffi::OTHER_MOUSE_DOWN | ffi::OTHER_MOUSE_UP => {
+            let number = ffi::CGEventGetIntegerValueField(event, ffi::MOUSE_BUTTON_NUMBER);
+            if let Some(key) = mouse_button(number) {
+                let pressed = matches!(
+                    etype,
+                    ffi::LEFT_MOUSE_DOWN | ffi::RIGHT_MOUSE_DOWN | ffi::OTHER_MOUSE_DOWN
+                );
+                if track(key, pressed) {
+                    send_key(tx, key, pressed);
+                }
+            }
+        }
+        _ => {}
+    }
+    event
+}
+
+/// Installs the event tap on the calling thread and runs it forever.
+///
+/// rdev's macOS backend called HIToolbox's TSM text conversion from the tap
+/// thread to fill `Event.name`. Since macOS 14 those APIs assert they run on
+/// the main queue, so the first keypress killed the whole app (SIGTRAP).
+/// Clickity never used the character, only the key, so the tap is created
+/// here directly and the conversion never happens.
+fn run_tap(tx: std::sync::mpsc::Sender<Msg>) {
+    unsafe {
+        let info = Box::into_raw(Box::new(tx)) as *mut std::ffi::c_void;
+        let mask = (1u64 << ffi::KEY_DOWN)
+            | (1u64 << ffi::KEY_UP)
+            | (1u64 << ffi::FLAGS_CHANGED)
+            | (1u64 << ffi::LEFT_MOUSE_DOWN)
+            | (1u64 << ffi::LEFT_MOUSE_UP)
+            | (1u64 << ffi::RIGHT_MOUSE_DOWN)
+            | (1u64 << ffi::RIGHT_MOUSE_UP)
+            | (1u64 << ffi::OTHER_MOUSE_DOWN)
+            | (1u64 << ffi::OTHER_MOUSE_UP);
+        loop {
+            let tap = ffi::CGEventTapCreate(
+                ffi::HID,
+                ffi::HEAD_INSERT,
+                ffi::OPTION_DEFAULT,
+                mask,
+                tap_callback,
+                info,
+            );
+            if tap.is_null() {
+                // No Accessibility permission yet. Keep retrying so granting
+                // it starts the sounds without a relaunch.
+                crate::macos_ui::TAP_FAILED.store(true, Ordering::Relaxed);
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            let source = ffi::CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
+            if source.is_null() {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
+            *std::ptr::addr_of_mut!(TAP) = tap;
+            ffi::CFRunLoopAddSource(ffi::CFRunLoopGetCurrent(), source, ffi::kCFRunLoopCommonModes);
+            ffi::CGEventTapEnable(tap, true);
+            ffi::CFRunLoopRun();
+            // The tap was invalidated; install a new one.
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    }
+}
 /// The .app bundle containing this binary, when running from one.
 fn bundle_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -282,7 +367,7 @@ pub fn run() {
                 std::thread::sleep(Duration::from_millis(90));
             }
         }
-        grab_forever(tx);
+        run_tap(tx);
         return;
     }
 
@@ -337,31 +422,36 @@ pub fn run() {
 
     // The tap runs on its own thread; the main thread runs AppKit.
     let tap_tx = tx.clone();
-    std::thread::spawn(move || grab_forever(tap_tx));
+    std::thread::spawn(move || run_tap(tap_tx));
     crate::macos_ui::run_ui(tx, keyboard, keyboard_error, mouse);
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{mouse_button, sound_key};
-    use rdev::{Button, Key};
+    use super::{key_name, mouse_button, sound_key};
 
     #[test]
-    fn maps_standard_and_extended_keys() {
-        assert_eq!(sound_key(Key::KeyA), crate::keys::from_name("KeyA"));
-        assert_eq!(sound_key(Key::Return), crate::keys::from_name("Enter"));
-        assert_eq!(
-            sound_key(Key::KpReturn),
-            crate::keys::from_name("NumpadEnter")
-        );
-        assert_eq!(sound_key(Key::UpArrow), crate::keys::from_name("ArrowUp"));
+    fn maps_letter_number_function_and_navigation_keys() {
+        assert_eq!(sound_key(0x00), crate::keys::from_name("KeyA"));
+        assert_eq!(sound_key(0x07), crate::keys::from_name("KeyX"));
+        assert_eq!(sound_key(0x12), crate::keys::from_name("Digit1"));
+        assert_eq!(sound_key(0x24), crate::keys::from_name("Enter"));
+        assert_eq!(sound_key(0x31), crate::keys::from_name("Space"));
+        assert_eq!(sound_key(0x7A), crate::keys::from_name("F1"));
+        assert_eq!(sound_key(0x4C), crate::keys::from_name("NumpadEnter"));
+        assert_eq!(sound_key(0x7E), crate::keys::from_name("ArrowUp"));
+    }
+
+    #[test]
+    fn ignores_keys_packs_cannot_name() {
+        assert_eq!(key_name(0x3F), None); // Fn
     }
 
     #[test]
     fn maps_mouse_buttons() {
-        assert_eq!(mouse_button(Button::Left), Some(crate::keys::MOUSE_LEFT));
-        assert_eq!(mouse_button(Button::Right), Some(crate::keys::MOUSE_RIGHT));
-        assert_eq!(mouse_button(Button::Middle), Some(crate::keys::MOUSE_MIDDLE));
-        assert_eq!(mouse_button(Button::Unknown(8)), None);
+        assert_eq!(mouse_button(0), Some(crate::keys::MOUSE_LEFT));
+        assert_eq!(mouse_button(1), Some(crate::keys::MOUSE_RIGHT));
+        assert_eq!(mouse_button(2), Some(crate::keys::MOUSE_MIDDLE));
+        assert_eq!(mouse_button(8), None);
     }
 }

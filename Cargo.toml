@@ -1,6 +1,6 @@
 [package]
 name = "clickity"
-version = "1.0.16"
+version = "1.0.17"
 edition = "2021"
 
 [dependencies]
@@ -25,7 +25,6 @@ gtk4 = "0.9"
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-rdev = { version = "0.5.3", features = ["unstable_grab"] }
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-foundation = "0.3"
