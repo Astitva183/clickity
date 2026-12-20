@@ -160,7 +160,7 @@ fn listen(tx: Sender<Msg>, muted: Arc<AtomicBool>) {
                 let Ok(n) = device.read(&mut buf) else {
                     continue;
                 };
-                for chunk in buf[..n].chunks_exact(SIZE) {
+                for chunk in buf[..n].as_chunks::<SIZE>().0 {
                     let ev: libc::input_event =
                         unsafe { std::ptr::read_unaligned(chunk.as_ptr().cast()) };
                     // EV_KEY: 1=press, 0=release, 2=auto-repeat (ignored).

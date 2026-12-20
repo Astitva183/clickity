@@ -363,7 +363,7 @@ fn decode(
         }
         let mut kept = channels.min(2) as u16;
         // Stereo with two identical channels is really mono: halve it.
-        if kept == 2 && data.chunks_exact(2).all(|p| p[0] == p[1]) {
+        if kept == 2 && data.as_chunks::<2>().0.iter().all(|p| p[0] == p[1]) {
             data = data.iter().step_by(2).copied().collect();
             kept = 1;
         }

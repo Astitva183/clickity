@@ -213,7 +213,7 @@ fn spawn_update_check(shared: Arc<Shared>) {
                 }
             }
         }
-        invoke_main(shared.clone(), move |shared| refresh_labels(shared));
+        invoke_main(shared.clone(), refresh_labels);
     });
 }
 
@@ -299,7 +299,7 @@ fn show_window(shared: &Arc<Shared>) {
 fn set_volume(shared: &Arc<Shared>, v: u32) {
     VOLUME.store(v.min(200), Ordering::Relaxed);
     let shared = shared.clone();
-    invoke_main(shared.clone(), |shared| refresh_labels(shared));
+    invoke_main(shared.clone(), refresh_labels);
     refresh_tray(&shared);
 }
 
@@ -381,7 +381,7 @@ impl ksni::Tray for ClickityTray {
                 activate: Box::new(move |_tray: &mut Self| {
                     s_mute.muted.fetch_xor(true, Ordering::Relaxed);
                     let s = s_mute.clone();
-                    invoke_main(s.clone(), |shared| refresh_labels(shared));
+                    invoke_main(s.clone(), refresh_labels);
                     refresh_tray(&s);
                 }),
                 ..Default::default()
@@ -399,7 +399,7 @@ impl ksni::Tray for ClickityTray {
                 activate: Box::new(move |_tray: &mut Self| {
                     set_autostart(&s_startup, !autostart_on());
                     let s = s_startup.clone();
-                    invoke_main(s.clone(), |shared| refresh_labels(shared));
+                    invoke_main(s.clone(), refresh_labels);
                     refresh_tray(&s);
                 }),
                 ..Default::default()
