@@ -12,12 +12,59 @@ published version before it are on the
 
 ### Added
 
-- macOS: the settings window now follows the Windows layout - a sidebar
-  with `general` and `about`, large page headings, and sectioned rows with
+- CI: a Check workflow runs `cargo fmt --all --check`,
+  `cargo clippy --all-targets -- -D warnings` and `cargo test` on pull
+  requests and pushes to `main`.
+- Site: a floating "click me!" hint on the hero keycap, and a Sound
+  library link in the top navigation.
+
+### Changed
+
+- Linux: `--volume` and `--mouse` work again. GTK no longer re-parses
+  arguments that Clickity already handled (#5).
+- The tree is formatted with `cargo fmt` and passes clippy with warnings
+  denied.
+- CONTRIBUTING and README updates.
+
+### Fixed
+
+- macOS: "Start with macOS" in the menu-bar menu now turns the setting on
+  and off instead of doing nothing (#7).
+
+## [1.0.17] - 2026-12-20
+
+### Added
+
+- `CONTRIBUTING.md`, `MAINTAINING.md` and an MIT `LICENSE`.
+- Refreshed issue templates.
+
+### Changed
+
+- macOS: the key listener is Clickity's own event tap instead of rdev, so
+  key events no longer go through a text conversion on the listener thread.
+
+### Fixed
+
+- macOS: the app no longer crashes on the first keypress. rdev's character
+  conversion calls TSM APIs that macOS 14+ only allows on the main thread.
+- macOS: key lag while typing.
+- macOS: the update check no longer blocks the window; a timer refreshes
+  the update and permission status.
+
+## [1.0.16] - 2026-12-20
+
+### Changed
+
+- macOS: the settings window follows the Windows layout - a sidebar with
+  `general` and `about`, large page headings, and sectioned rows with
   native switches, buttons and a volume slider.
+
+## [1.0.15] - 2026-12-20
+
+### Added
+
 - macOS: the menu-bar item shows a keyboard symbol instead of the
   "Clickity" text.
-- `CONTRIBUTING.md`, `MAINTAINING.md` and an MIT `LICENSE`.
 
 ### Changed
 
@@ -25,13 +72,9 @@ published version before it are on the
 
 ### Fixed
 
-- macOS: the app no longer crashes on the first keypress. The key listener
-  is Clickity's own event tap; rdev's character conversion calls TSM APIs
-  that macOS 14+ only allows on the main thread.
 - macOS: an Accessibility grant left behind by an older build is repaired
   (`Allow Accessibility…` → `Repair permission`), and a copy running from
   the DMG or Downloads is explained instead of prompting forever.
-- macOS: the update check no longer blocks the window.
 
 ## Earlier versions
 
