@@ -34,8 +34,6 @@ Replace the example path with the location where you saved the downloaded pack. 
 clickity "$HOME/Downloads/my-sound-pack.zip"
 ```
 
-Clickity supports keyboard packs in Mechvibes 2 (`single` and `multi`) and Mechvibes 3 formats. Packs may include press/release sounds and randomized variants.
-
 ## Windows
 1. Run `Clickity-windows-x64.exe` and follow the installer (no admin rights needed).
 2. Open Clickity from the Start menu and choose your sound pack `.zip`.
