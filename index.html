@@ -38,6 +38,20 @@ a { color: inherit; }
 .star-toast button:hover { background: rgba(255,255,255,.24); }
 .star-toast :focus-visible { outline-color: var(--paper); }
 
+/* ---------- floating hints ---------- */
+.key-toast {
+  position: absolute; z-index: 2; left: 50%; top: calc(100% + 12px);
+  padding: 7px 11px; border-radius: 999px; background: var(--paper); color: var(--ink);
+  font-family: var(--mono); font-size: 11px; letter-spacing: .04em; line-height: 1;
+  white-space: nowrap; pointer-events: none;
+  box-shadow: 0 6px 18px rgba(13,13,15,.16);
+  transform: translate(-50%, 0);
+}
+.key-toast::after {
+  content: ""; position: absolute; bottom: 100%; left: 50%; width: 8px; height: 8px;
+  background: inherit; border-radius: 2px; transform: translate(-50%, 4px) rotate(45deg);
+}
+
 /* ---------- hero ---------- */
 .hero {
   position: relative; isolation: isolate; overflow: hidden;
@@ -229,8 +243,8 @@ footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wr
 
 @media (max-width: 860px) {
   .hero { padding: 20px; margin: 8px; border-radius: 22px; min-height: calc(100svh - 16px); }
-  .top { top: 20px; left: 20px; right: 20px; }
-  .nav { padding: 12px 18px; gap: 18px; }
+  .top { top: 20px; left: 20px; right: 20px; flex-wrap: wrap; }
+  .nav { padding: 12px 18px; gap: 18px; flex-wrap: wrap; }
   .status { position: static; margin: 96px 0 40px; width: 100%; }
   .hero { justify-content: space-between; }
   .base { flex-direction: column; align-items: flex-start; }
@@ -267,6 +281,7 @@ footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wr
     <a class="brand" href="#" aria-label="Clickity home"><img class="brand-icon" src="assets/clickity-icon.ico" alt="">Clickity</a>
     <nav class="nav mono" aria-label="Primary">
       <a href="#download">Download</a>
+      <a href="#soundpacks">Sound library</a>
       <a href="https://github.com/frypan05/clickity">GitHub</a>
     </nav>
   </div>
@@ -281,7 +296,7 @@ footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wr
 
   <div>
     <h2>Does your keyboard sound boring?</h2>
-    <h1>Clickity<span class="key-wrap"><button class="key" id="clickity-dot" type="button" aria-label="Play Clickity sound"></button></span></h1>
+    <h1>Clickity<span class="key-wrap"><button class="key" id="clickity-dot" type="button" aria-label="Play Clickity sound"></button><span class="key-toast" aria-hidden="true">click me!</span></span></h1>
   </div>
 
   <div class="base">
@@ -507,7 +522,7 @@ footer { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wr
     </div>
   </section>
 
-  <section class="wrap soundpacks" aria-labelledby="soundpacks-title">
+  <section class="wrap soundpacks" id="soundpacks" aria-labelledby="soundpacks-title">
     <div>
       <p class="list-title">Import this .zip folder into Clickity when prompted.</p>
       <h2 id="soundpacks-title">Choose a soundpack.</h2>
