@@ -6,7 +6,7 @@ Clickity is a small background app that plays a sound for every key you press. I
 
 ## What Clickity is, and is not
 
-- It is a keyboard-sound player: it reads key and mouse-button events and plays samples from a Mechvibes pack `.zip`.
+- It is a keyboard-sound player: it reads key and mouse-button events and plays samples from a Soundpack pack `.zip`.
 - It is not a key remapper, a macro tool or a keylogger. It never records, stores or sends what you type.
 - It runs on Windows 10/11, macOS 11+ and Linux (GTK 4). Keep the three front ends (`src/win.rs`, `src/macos.rs`, `src/linux.rs`) and their windows feeling like the same app.
 
@@ -24,7 +24,7 @@ AI-assisted contributions are welcome; much of Clickity was written that way. Yo
 
 - **Bugs:** search the issues first. If it is new, open a report with your OS and version, the Clickity version (shown in the window), the sound pack you used, and the steps to reproduce it.
 - **Features:** open a feature request first. Clickity aims to stay slim; agree on the idea before writing code.
-- **Sound-pack problems:** say which pack, which app made it (Mechvibes 2 `single`/`multi` or Mechvibes 3), and whether `clickity pack.zip --check` loads it.
+
 
 ## Building
 
@@ -78,9 +78,8 @@ Then run the app and actually use it:
 
 1. Load a pack and type for a minute. Keys, held keys (no machine-gun repeats), modifiers, Enter, Backspace, arrows and the numpad should each sound right.
 2. Test the platforms your change touches. The shared modules (`pack.rs`, `audio.rs`, `keys.rs`, `persist.rs`) affect all three; a change to `win.rs`, `macos.rs` or `linux.rs` affects one. Say in the pull request what you could not test.
-3. For pack changes, try a Mechvibes 2 pack and a Mechvibes 3 pack, and a mouse pack.
-4. For macOS permission changes, test both a fresh grant and the "toggle is on but the app is silent after an update" case.
-5. For UI changes, look at the window at least on a small and a large screen, and in dark and light macOS appearance.
+3. For macOS permission changes, test both a fresh grant and the "toggle is on but the app is silent after an update" case.
+4. For UI changes, look at the window at least on a small and a large screen, and in dark and light macOS appearance.
 
 ## Performance
 
