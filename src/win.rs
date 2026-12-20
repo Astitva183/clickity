@@ -10,8 +10,8 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc::Sender, Arc, OnceLock};
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::Dialogs::*;
@@ -94,19 +94,33 @@ unsafe fn sync_ui(app: *const App) {
 pub(crate) fn parse_release_json(body: &str) -> Option<(String, String)> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     let tag = value.get("tag_name")?.as_str()?;
-    let asset = value.get("assets").and_then(|a| a.as_array()).and_then(|assets| {
-        assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some("Clickity-windows-x64.exe"))
-    });
+    let asset = value
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .and_then(|assets| {
+            assets.iter().find(|a| {
+                a.get("name").and_then(|n| n.as_str()) == Some("Clickity-windows-x64.exe")
+            })
+        });
     let url = asset
         .and_then(|a| a.get("browser_download_url"))
         .and_then(|u| u.as_str())
         .or_else(|| value.get("html_url")?.as_str())?;
-    Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), url.to_string()))
+    Some((
+        tag.strip_prefix('v').unwrap_or(tag).to_string(),
+        url.to_string(),
+    ))
 }
 
 /// True when `remote` is a strictly newer dotted version than `local`.
 pub(crate) fn is_newer(remote: &str, local: &str) -> bool {
-    let num = |s: &str| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0);
+    let num = |s: &str| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u64>()
+            .unwrap_or(0)
+    };
     let mut remote = remote.split('.').map(num);
     let mut local = local.split('.').map(num);
     loop {
@@ -123,8 +137,14 @@ pub(crate) fn is_newer(remote: &str, local: &str) -> bool {
 /// runs on its own thread so typing never waits on the network.
 unsafe fn fetch_latest_release() -> Option<(String, String)> {
     use windows_sys::Win32::Networking::WinHttp::*;
-    let agent = wide(&format!("Clickity/{}", env!("CARGO_PKG_VERSION")));
-    let session = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);
+    let agent = wide(format!("Clickity/{}", env!("CARGO_PKG_VERSION")));
+    let session = WinHttpOpen(
+        agent.as_ptr(),
+        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+        null(),
+        null(),
+        0,
+    );
     if session.is_null() {
         return None;
     }
@@ -137,7 +157,15 @@ unsafe fn fetch_latest_release() -> Option<(String, String)> {
     }
     let verb = wide("GET");
     let path = wide(RELEASES_API);
-    let request = WinHttpOpenRequest(connect, verb.as_ptr(), path.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE);
+    let request = WinHttpOpenRequest(
+        connect,
+        verb.as_ptr(),
+        path.as_ptr(),
+        null(),
+        null(),
+        null(),
+        WINHTTP_FLAG_SECURE,
+    );
     if request.is_null() {
         WinHttpCloseHandle(connect);
         WinHttpCloseHandle(session);
@@ -151,7 +179,14 @@ unsafe fn fetch_latest_release() -> Option<(String, String)> {
         let mut buffer = [0u8; 4096];
         loop {
             let mut read: u32 = 0;
-            if WinHttpReadData(request, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut read) == 0 || read == 0 {
+            if WinHttpReadData(
+                request,
+                buffer.as_mut_ptr().cast(),
+                buffer.len() as u32,
+                &mut read,
+            ) == 0
+                || read == 0
+            {
                 break;
             }
             body.extend_from_slice(&buffer[..read as usize]);
@@ -176,7 +211,9 @@ fn spawn_update_check(window: HWND) {
     std::thread::spawn(move || {
         let window = window as HWND;
         let (code, payload) = match unsafe { fetch_latest_release() } {
-            Some((version, url)) if is_newer(&version, env!("CARGO_PKG_VERSION")) => (2usize, format!("{version}\n{url}")),
+            Some((version, url)) if is_newer(&version, env!("CARGO_PKG_VERSION")) => {
+                (2usize, format!("{version}\n{url}"))
+            }
             Some(_) => (1usize, String::new()),
             None => (0usize, String::new()),
         };
@@ -216,11 +253,23 @@ unsafe fn query_header(request: *mut std::ffi::c_void, level: u32) -> Option<Str
         return None;
     }
     let mut buf = vec![0u16; (size as usize) / 2];
-    if WinHttpQueryHeaders(request, level, null(), buf.as_mut_ptr().cast(), &mut size, null_mut()) == 0 {
+    if WinHttpQueryHeaders(
+        request,
+        level,
+        null(),
+        buf.as_mut_ptr().cast(),
+        &mut size,
+        null_mut(),
+    ) == 0
+    {
         return None;
     }
     let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    Some(OsString::from_wide(&buf[..end]).to_string_lossy().into_owned())
+    Some(
+        OsString::from_wide(&buf[..end])
+            .to_string_lossy()
+            .into_owned(),
+    )
 }
 
 /// Downloads `url` to `dest`, following the redirects GitHub asset URLs
@@ -230,11 +279,21 @@ unsafe fn download_asset(url: &str, dest: &std::path::Path) -> bool {
     use windows_sys::Win32::Networking::WinHttp::*;
     let mut current = url.to_string();
     for _ in 0..6 {
-        let Some(rest) = current.strip_prefix("https://") else { return false };
-        let Some((host, path)) = rest.split_once('/') else { return false };
+        let Some(rest) = current.strip_prefix("https://") else {
+            return false;
+        };
+        let Some((host, path)) = rest.split_once('/') else {
+            return false;
+        };
         let path = format!("/{path}");
-        let agent = wide(&format!("Clickity/{}", env!("CARGO_PKG_VERSION")));
-        let session = WinHttpOpen(agent.as_ptr(), WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, null(), null(), 0);
+        let agent = wide(format!("Clickity/{}", env!("CARGO_PKG_VERSION")));
+        let session = WinHttpOpen(
+            agent.as_ptr(),
+            WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+            null(),
+            null(),
+            0,
+        );
         if session.is_null() {
             return false;
         }
@@ -247,7 +306,15 @@ unsafe fn download_asset(url: &str, dest: &std::path::Path) -> bool {
         }
         let verb = wide("GET");
         let object = wide(&path);
-        let request = WinHttpOpenRequest(connect, verb.as_ptr(), object.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE);
+        let request = WinHttpOpenRequest(
+            connect,
+            verb.as_ptr(),
+            object.as_ptr(),
+            null(),
+            null(),
+            null(),
+            WINHTTP_FLAG_SECURE,
+        );
         if request.is_null() {
             WinHttpCloseHandle(connect);
             WinHttpCloseHandle(session);
@@ -263,14 +330,27 @@ unsafe fn download_asset(url: &str, dest: &std::path::Path) -> bool {
         }
         let mut code: u32 = 0;
         let mut size: u32 = std::mem::size_of::<u32>() as u32;
-        let _ = WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), &mut code as *mut u32 as *mut std::ffi::c_void, &mut size, null_mut());
+        let _ = WinHttpQueryHeaders(
+            request,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            null(),
+            &mut code as *mut u32 as *mut std::ffi::c_void,
+            &mut size,
+            null_mut(),
+        );
         match code {
             200 => {
                 let ok = std::fs::File::create(dest).is_ok_and(|mut file| {
                     let mut buffer = [0u8; 8192];
                     loop {
                         let mut read: u32 = 0;
-                        if WinHttpReadData(request, buffer.as_mut_ptr().cast(), buffer.len() as u32, &mut read) == 0 {
+                        if WinHttpReadData(
+                            request,
+                            buffer.as_mut_ptr().cast(),
+                            buffer.len() as u32,
+                            &mut read,
+                        ) == 0
+                        {
                             return false;
                         }
                         if read == 0 {
@@ -331,7 +411,10 @@ unsafe fn balloon(window: HWND, text: &str) {
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO;
     data.uCallbackMessage = WM_TRAY;
     data.hIcon = app_icon();
-    let title: Vec<u16> = "Clickity update available".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "Clickity update available"
+        .encode_utf16()
+        .chain([0])
+        .collect();
     for (d, s) in data.szInfoTitle.iter_mut().zip(title.iter().take(63)) {
         *d = *s;
     }
@@ -342,7 +425,12 @@ unsafe fn balloon(window: HWND, text: &str) {
 }
 
 unsafe fn message(text: &str) {
-    MessageBoxW(null_mut(), wide(text).as_ptr(), wide("Clickity").as_ptr(), MB_OK | MB_ICONWARNING);
+    MessageBoxW(
+        null_mut(),
+        wide(text).as_ptr(),
+        wide("Clickity").as_ptr(),
+        MB_OK | MB_ICONWARNING,
+    );
 }
 
 // Dialogs run a nested message loop that re-enters window_proc, so these take a
@@ -410,18 +498,35 @@ unsafe fn choose_zip(owner: HWND) -> Option<PathBuf> {
 }
 
 unsafe fn starts_with_windows() -> bool {
-    RegGetValueW(HKEY_CURRENT_USER, wide(RUN_KEY).as_ptr(), wide("keythock").as_ptr(), RRF_RT_REG_SZ, null_mut(), null_mut(), null_mut()) == ERROR_SUCCESS
+    RegGetValueW(
+        HKEY_CURRENT_USER,
+        wide(RUN_KEY).as_ptr(),
+        wide("keythock").as_ptr(),
+        RRF_RT_REG_SZ,
+        null_mut(),
+        null_mut(),
+        null_mut(),
+    ) == ERROR_SUCCESS
 }
 
 unsafe fn set_start_with_windows(on: bool) {
     let (key, name) = (wide(RUN_KEY), wide("keythock"));
     if on {
-        let Ok(exe) = std::env::current_exe() else { return };
+        let Ok(exe) = std::env::current_exe() else {
+            return;
+        };
         let mut command = OsString::from("\"");
         command.push(exe);
         command.push("\"");
         let value = wide(command);
-        RegSetKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), REG_SZ, value.as_ptr().cast(), (value.len() * 2) as u32);
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            REG_SZ,
+            value.as_ptr().cast(),
+            (value.len() * 2) as u32,
+        );
     } else {
         RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr());
     }
@@ -444,8 +549,16 @@ unsafe fn tray(window: HWND, app: &App, action: u32) {
     };
     let tip = format!(
         "Clickity - {name}{}{}",
-        if MUTED.load(Ordering::Relaxed) { " (muted)" } else { "" },
-        if app.update_version.is_empty() { "" } else { " (update available)" }
+        if MUTED.load(Ordering::Relaxed) {
+            " (muted)"
+        } else {
+            ""
+        },
+        if app.update_version.is_empty() {
+            ""
+        } else {
+            " (update available)"
+        }
     );
     for (d, s) in data.szTip.iter_mut().zip(tip.encode_utf16().take(127)) {
         *d = s;
@@ -454,13 +567,22 @@ unsafe fn tray(window: HWND, app: &App, action: u32) {
 }
 
 pub unsafe fn app_icon() -> HICON {
-    LoadIconW(GetModuleHandleW(null()), 1usize as *const u16)
+    // MAKEINTRESOURCE(1): the icon resource id, not a real pointer, so the
+    // dangling-pointer lint does not apply.
+    #[allow(clippy::manual_dangling_ptr)]
+    let id = 1usize as *const u16;
+    LoadIconW(GetModuleHandleW(null()), id)
 }
 
 unsafe fn menu(window: HWND, app: *mut App) {
     let popup = CreatePopupMenu();
     let item = |m: HMENU, id: usize, text: &str, checked: bool| {
-        AppendMenuW(m, MF_STRING | if checked { MF_CHECKED } else { 0 }, id, wide(text).as_ptr());
+        AppendMenuW(
+            m,
+            MF_STRING | if checked { MF_CHECKED } else { 0 },
+            id,
+            wide(text).as_ptr(),
+        );
     };
     item(popup, ID_WINDOW, "Open Clickity", false);
     item(popup, ID_OPEN, "Open keyboard pack (.zip)...", false);
@@ -469,16 +591,34 @@ unsafe fn menu(window: HWND, app: *mut App) {
     let volumes = CreatePopupMenu();
     let current = VOLUME.load(Ordering::Relaxed);
     for v in [10, 25, 40, 55, 70, 85, 100, 150, 200] {
-        item(volumes, ID_VOLUME + v, &format!("{v}%"), current == v as u32);
+        item(
+            volumes,
+            ID_VOLUME + v,
+            &format!("{v}%"),
+            current == v as u32,
+        );
     }
     AppendMenuW(popup, MF_POPUP, volumes as usize, wide("Volume").as_ptr());
-    item(popup, ID_STARTUP, "Start with Windows", starts_with_windows());
+    item(
+        popup,
+        ID_STARTUP,
+        "Start with Windows",
+        starts_with_windows(),
+    );
     AppendMenuW(popup, MF_SEPARATOR, 0, null());
     item(popup, ID_QUIT, "Quit", false);
     let mut point = POINT { x: 0, y: 0 };
     GetCursorPos(&mut point);
     SetForegroundWindow(window);
-    let chosen = TrackPopupMenu(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, 0, window, null()) as usize;
+    let chosen = TrackPopupMenu(
+        popup,
+        TPM_RETURNCMD | TPM_RIGHTBUTTON,
+        point.x,
+        point.y,
+        0,
+        window,
+        null(),
+    ) as usize;
     DestroyMenu(popup);
     match chosen {
         ID_OPEN => {
@@ -584,7 +724,12 @@ fn start_mouse_hook() {
 /// The hook gets its own thread so that loading a pack never delays typing.
 fn start_keyboard_hook() {
     std::thread::spawn(|| unsafe {
-        let hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook), GetModuleHandleW(null()), 0);
+        let hook = SetWindowsHookExW(
+            WH_KEYBOARD_LL,
+            Some(keyboard_hook),
+            GetModuleHandleW(null()),
+            0,
+        );
         if hook.is_null() {
             return message("Could not listen to the keyboard.");
         }
@@ -593,7 +738,12 @@ fn start_keyboard_hook() {
     });
 }
 
-unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn window_proc(
+    window: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     let app = GetWindowLongPtrW(window, GWLP_USERDATA) as *mut App;
     if app.is_null() {
         return DefWindowProcW(window, msg, wparam, lparam);
@@ -663,7 +813,14 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                 // Silent-install the downloaded setup, then quit so Inno
                 // Setup can replace our files (the app holds them open).
                 let dest = update_installer_path(&(*app).update_version.clone());
-                ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(dest.as_os_str()).as_ptr(), wide("/SILENT /SUPPRESSMSGBOXES /NORESTART").as_ptr(), null(), SW_SHOWNORMAL);
+                ShellExecuteW(
+                    null_mut(),
+                    wide("open").as_ptr(),
+                    wide(dest.as_os_str()).as_ptr(),
+                    wide("/SILENT /SUPPRESSMSGBOXES /NORESTART").as_ptr(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
                 DestroyWindow(window);
             } else {
                 let version = (*app).update_version.clone();
@@ -671,7 +828,14 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                 let last = (*app).last_check;
                 ui::set_update(3, &version, &url, last);
                 message("The update could not be downloaded. Your browser will open the download page instead.");
-                ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url.as_str()).as_ptr(), null(), null(), SW_SHOWNORMAL);
+                ShellExecuteW(
+                    null_mut(),
+                    wide("open").as_ptr(),
+                    wide(url.as_str()).as_ptr(),
+                    null(),
+                    null(),
+                    SW_SHOWNORMAL,
+                );
             }
             return 0;
         }
@@ -686,9 +850,17 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                     let is_new = (*app).update_version != version;
                     (*app).update_version = version.clone();
                     (*app).update_url = url;
-                    ui::set_update(3, &(*app).update_version, &(*app).update_url, (*app).last_check);
+                    ui::set_update(
+                        3,
+                        &(*app).update_version,
+                        &(*app).update_url,
+                        (*app).last_check,
+                    );
                     if is_new {
-                        balloon(window, &format!("Clickity {version} is ready. Open Clickity to download it."));
+                        balloon(
+                            window,
+                            &format!("Clickity {version} is ready. Open Clickity to download it."),
+                        );
                     }
                     tray(window, &*app, NIM_MODIFY);
                 }
@@ -703,7 +875,12 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                     if known.is_empty() {
                         ui::set_update(4, "", "", (*app).last_check);
                     } else {
-                        ui::set_update(3, &(*app).update_version, &(*app).update_url, (*app).last_check);
+                        ui::set_update(
+                            3,
+                            &(*app).update_version,
+                            &(*app).update_url,
+                            (*app).last_check,
+                        );
                     }
                 }
             }
@@ -719,7 +896,8 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
             // A second instance sends its pack path this way: the sender
             // blocks in SendMessage, so its buffer is valid during the call.
             let data = &*(lparam as *const COPYDATASTRUCT);
-            let units = std::slice::from_raw_parts(data.lpData.cast::<u16>(), data.cbData as usize / 2);
+            let units =
+                std::slice::from_raw_parts(data.lpData.cast::<u16>(), data.cbData as usize / 2);
             let path = PathBuf::from(OsString::from_wide(units));
             load_auto(app, path);
             tray(window, &*app, NIM_MODIFY);
@@ -739,7 +917,10 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
 
 pub fn run() {
     // A zip passed on the command line (or dropped onto the .exe).
-    let argument = std::env::args_os().nth(1).map(PathBuf::from).map(|p| std::path::absolute(&p).unwrap_or(p));
+    let argument = std::env::args_os()
+        .nth(1)
+        .map(PathBuf::from)
+        .map(|p| std::path::absolute(&p).unwrap_or(p));
     unsafe {
         SetProcessDPIAware();
         let class = wide(CLASS);
@@ -749,8 +930,17 @@ pub fn run() {
             match argument {
                 Some(path) if !other.is_null() => {
                     let units: Vec<u16> = path.as_os_str().encode_wide().collect();
-                    let data = COPYDATASTRUCT { dwData: 0, cbData: (units.len() * 2) as u32, lpData: units.as_ptr().cast_mut().cast::<std::ffi::c_void>() };
-                    let _ = SendMessageW(other, WM_COPYDATA, 0, &data as *const COPYDATASTRUCT as LPARAM);
+                    let data = COPYDATASTRUCT {
+                        dwData: 0,
+                        cbData: (units.len() * 2) as u32,
+                        lpData: units.as_ptr().cast_mut().cast::<std::ffi::c_void>(),
+                    };
+                    let _ = SendMessageW(
+                        other,
+                        WM_COPYDATA,
+                        0,
+                        &data as *const COPYDATASTRUCT as LPARAM,
+                    );
                 }
                 _ => {
                     PostMessageW(other, WM_SHOW, 0, 0);
@@ -770,7 +960,20 @@ pub fn run() {
         wc.lpszClassName = class.as_ptr();
         RegisterClassW(&wc);
         // A normal window that is never shown.
-        let window = CreateWindowExW(0, class.as_ptr(), class.as_ptr(), 0, 0, 0, 0, 0, null_mut(), null_mut(), instance, null());
+        let window = CreateWindowExW(
+            0,
+            class.as_ptr(),
+            class.as_ptr(),
+            0,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            instance,
+            null(),
+        );
         if window.is_null() {
             return message("Could not create the window.");
         }

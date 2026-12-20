@@ -18,6 +18,10 @@ const MAX_CLIP_SECONDS: usize = 10;
 const MAX_TOTAL_SAMPLES: usize = 32 * 1024 * 1024; // 64 MB of PCM
 
 type Result<T> = std::result::Result<T, String>;
+
+/// Entries of one .wav in the zip: its source index and, when it is a ranged
+/// source, the span in milliseconds.
+type SourcesByFile<'a> = HashMap<&'a str, Vec<(u16, Option<(u64, u64)>)>>;
 type Zip = zip::ZipArchive<File>;
 
 pub struct Clip {
@@ -58,12 +62,18 @@ impl Pack {
 
     pub fn defines_keyboard(&self) -> bool {
         let end = keys::MOUSE_LEFT as usize;
-        self.down[..end].iter().chain(&self.up[..end]).any(|l| !l.is_empty())
+        self.down[..end]
+            .iter()
+            .chain(&self.up[..end])
+            .any(|l| !l.is_empty())
     }
 
     pub fn defines_mouse(&self) -> bool {
         let range = keys::MOUSE_LEFT as usize..=keys::MOUSE_WHEEL_DOWN as usize;
-        self.down[range.clone()].iter().chain(&self.up[range]).any(|l| !l.is_empty())
+        self.down[range.clone()]
+            .iter()
+            .chain(&self.up[range])
+            .any(|l| !l.is_empty())
     }
 }
 
@@ -92,13 +102,21 @@ impl Plan {
             self.sources.push(source);
             next as u16
         });
-        let table = if pressed { &mut self.down } else { &mut self.up };
+        let table = if pressed {
+            &mut self.down
+        } else {
+            &mut self.up
+        };
         table[key as usize].push(id);
     }
 }
 
 fn range_ms(start: f64, end: f64) -> Option<(u64, u64)> {
-    (start >= 0.0 && end > start).then(|| ((start * 1000.0) as u64, (end * 1000.0) as u64))
+    if start >= 0.0 && end > start {
+        Some(((start * 1000.0) as u64, (end * 1000.0) as u64))
+    } else {
+        None
+    }
 }
 
 /// "press_{0-4}.wav" means any of press_0.wav .. press_4.wav.
@@ -108,7 +126,9 @@ fn expand(pattern: &str) -> Vec<String> {
             if let Some((lo, hi)) = pattern[a + 1..b].split_once('-') {
                 if let (Ok(lo), Ok(hi)) = (lo.parse::<u32>(), hi.parse::<u32>()) {
                     if lo <= hi && hi - lo < 64 {
-                        return (lo..=hi).map(|n| format!("{}{}{}", &pattern[..a], n, &pattern[b + 1..])).collect();
+                        return (lo..=hi)
+                            .map(|n| format!("{}{}{}", &pattern[..a], n, &pattern[b + 1..]))
+                            .collect();
                     }
                 }
             }
@@ -118,7 +138,9 @@ fn expand(pattern: &str) -> Vec<String> {
 }
 
 fn plan_v1(cfg: &Value, plan: &mut Plan) -> Result<()> {
-    let defines = cfg["defines"].as_object().ok_or("config.json has no \"defines\"")?;
+    let defines = cfg["defines"]
+        .as_object()
+        .ok_or("config.json has no \"defines\"")?;
     let multi = cfg["key_define_type"].as_str() == Some("multi");
     let version2 = cfg["version"].as_u64() == Some(2);
     let sound = cfg["sound"].as_str().unwrap_or("");
@@ -126,15 +148,22 @@ fn plan_v1(cfg: &Value, plan: &mut Plan) -> Result<()> {
     let mut entries: Vec<_> = defines.iter().collect();
     entries.sort_by_key(|(k, _)| k.parse::<u32>().unwrap_or(u32::MAX));
     // Plain codes first, so Num Lock-off aliases never override a real key.
-    entries.sort_by_key(|(k, _)| k.parse::<u32>().is_ok_and(|n| (0xEE00..=0xEEFF).contains(&n)));
+    entries.sort_by_key(|(k, _)| {
+        k.parse::<u32>()
+            .is_ok_and(|n| (0xEE00..=0xEEFF).contains(&n))
+    });
 
     for (code, value) in entries {
         let (number, pressed) = match code.strip_suffix("-up") {
             Some(n) => (n, false),
             None => (code.as_str(), !(code.len() > 1 && code.starts_with('0'))),
         };
-        let Ok(number) = number.parse::<u32>() else { continue };
-        let Some(key) = keys::from_iohook(number) else { continue };
+        let Ok(number) = number.parse::<u32>() else {
+            continue;
+        };
+        let Some(key) = keys::from_iohook(number) else {
+            continue;
+        };
         let taken = if pressed { &plan.down } else { &plan.up };
         if (0xEE00..=0xEEFF).contains(&number) && !taken[key as usize].is_empty() {
             continue;
@@ -148,7 +177,14 @@ fn plan_v1(cfg: &Value, plan: &mut Plan) -> Result<()> {
         } else if let Some([start, len]) = value.as_array().map(Vec::as_slice) {
             let (start, len) = (start.as_f64().unwrap_or(-1.0), len.as_f64().unwrap_or(0.0));
             if let Some(range) = range_ms(start, start + len) {
-                plan.add(key, pressed, Source { file: sound.to_string(), range: Some(range) });
+                plan.add(
+                    key,
+                    pressed,
+                    Source {
+                        file: sound.to_string(),
+                        range: Some(range),
+                    },
+                );
             }
         }
     }
@@ -156,8 +192,13 @@ fn plan_v1(cfg: &Value, plan: &mut Plan) -> Result<()> {
     // Version 2 "multi" packs name a fallback sound for keys they leave out.
     if multi && version2 {
         for (field, pressed) in [("sound", true), ("soundup", false)] {
-            let Some(file) = cfg[field].as_str().filter(|f| !f.is_empty()) else { continue };
-            for key in (1..=88u32).chain([3612, 3613, 3637, 3640, 3655, 3657, 3663, 3665, 3666, 3667, 3675, 3676, 57416, 57419, 57421, 57424]) {
+            let Some(file) = cfg[field].as_str().filter(|f| !f.is_empty()) else {
+                continue;
+            };
+            for key in (1..=88u32).chain([
+                3612, 3613, 3637, 3640, 3655, 3657, 3663, 3665, 3666, 3667, 3675, 3676, 57416,
+                57419, 57421, 57424,
+            ]) {
                 let key = keys::from_iohook(key).unwrap();
                 let taken = if pressed { &plan.down } else { &plan.up };
                 if taken[key as usize].is_empty() {
@@ -172,19 +213,32 @@ fn plan_v1(cfg: &Value, plan: &mut Plan) -> Result<()> {
 }
 
 fn plan_v3(cfg: &Value, plan: &mut Plan) -> Result<()> {
-    let defs = cfg["definitions"].as_object().ok_or("config.json has no \"definitions\"")?;
+    let defs = cfg["definitions"]
+        .as_object()
+        .ok_or("config.json has no \"definitions\"")?;
     let shared = cfg["audio_file"].as_str();
     for (name, def) in defs {
-        let Some(key) = keys::from_name(name) else { continue };
+        let Some(key) = keys::from_name(name) else {
+            continue;
+        };
         let own = def["audio_file"].as_str();
         let Some(file) = own.or(shared) else { continue };
         let file = file.to_string();
         match def["timing"].as_array() {
             Some(timing) => {
                 for (i, pair) in timing.iter().take(2).enumerate() {
-                    let (Some(s), Some(e)) = (pair[0].as_f64(), pair[1].as_f64()) else { continue };
+                    let (Some(s), Some(e)) = (pair[0].as_f64(), pair[1].as_f64()) else {
+                        continue;
+                    };
                     if let Some(range) = range_ms(s, e) {
-                        plan.add(key, i == 0, Source { file: file.clone(), range: Some(range) });
+                        plan.add(
+                            key,
+                            i == 0,
+                            Source {
+                                file: file.clone(),
+                                range: Some(range),
+                            },
+                        );
                     }
                 }
             }
@@ -195,7 +249,9 @@ fn plan_v3(cfg: &Value, plan: &mut Plan) -> Result<()> {
 }
 
 fn normalise(path: &str) -> String {
-    path.replace('\\', "/").trim_start_matches("./").to_lowercase()
+    path.replace('\\', "/")
+        .trim_start_matches("./")
+        .to_lowercase()
 }
 
 /// Finds a file named by the config: next to config.json, else by file name.
@@ -204,14 +260,20 @@ fn find_entry(names: &[String], dir: &str, file: &str) -> Option<usize> {
     let full = format!("{dir}{file}");
     let base = file.rsplit('/').next()?;
     names.iter().position(|n| *n == full).or_else(|| {
-        names.iter().position(|n| n.strip_prefix(dir).is_some_and(|r| r.rsplit('/').next() == Some(base)))
+        names.iter().position(|n| {
+            n.strip_prefix(dir)
+                .is_some_and(|r| r.rsplit('/').next() == Some(base))
+        })
     })
 }
 
 fn read_entry(zip: &mut Zip, index: usize) -> Result<Vec<u8>> {
     let entry = zip.by_index(index).map_err(|e| e.to_string())?;
     let mut bytes = Vec::with_capacity(entry.size().min(MAX_ENTRY) as usize);
-    entry.take(MAX_ENTRY + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    entry
+        .take(MAX_ENTRY + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
     if bytes.len() as u64 > MAX_ENTRY {
         return Err("a file in the zip is too large".into());
     }
@@ -220,18 +282,29 @@ fn read_entry(zip: &mut Zip, index: usize) -> Result<Vec<u8>> {
 
 /// Decodes one audio file, copying out only the wanted ranges as it goes, so
 /// a long "sprite" file is never held decoded in full.
-fn decode(bytes: Vec<u8>, file: &str, wanted: &[(u16, Option<(u64, u64)>)], out: &mut [Option<Clip>], total: &mut usize) -> Result<()> {
+fn decode(
+    bytes: Vec<u8>,
+    file: &str,
+    wanted: &[(u16, Option<(u64, u64)>)],
+    out: &mut [Option<Clip>],
+    total: &mut usize,
+) -> Result<()> {
     let mut hint = Hint::new();
     if let Some(ext) = Path::new(file).extension().and_then(|e| e.to_str()) {
         hint.with_extension(&ext.to_lowercase());
     }
     let stream = MediaSourceStream::new(Box::new(Cursor::new(bytes)), Default::default());
-    let options = FormatOptions { enable_gapless: true, ..Default::default() };
+    let options = FormatOptions {
+        enable_gapless: true,
+        ..Default::default()
+    };
     let mut format = symphonia::default::get_probe()
         .format(&hint, stream, &options, &MetadataOptions::default())
         .map_err(|e| format!("{file}: unsupported audio ({e})"))?
         .format;
-    let track = format.default_track().ok_or_else(|| format!("{file}: no audio track"))?;
+    let track = format
+        .default_track()
+        .ok_or_else(|| format!("{file}: no audio track"))?;
     let id = track.id;
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
@@ -295,7 +368,11 @@ fn decode(bytes: Vec<u8>, file: &str, wanted: &[(u16, Option<(u64, u64)>)], out:
             kept = 1;
         }
         data.shrink_to_fit();
-        out[*clip_id as usize] = Some(Clip { rate, channels: kept, data });
+        out[*clip_id as usize] = Some(Clip {
+            rate,
+            channels: kept,
+            data,
+        });
     }
     Ok(())
 }
@@ -304,13 +381,20 @@ pub fn load(path: &Path) -> Result<Pack> {
     let file = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("not a valid zip: {e}"))?;
     let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index_raw(i).map(|f| normalise(f.name())).unwrap_or_default())
+        .map(|i| {
+            zip.by_index_raw(i)
+                .map(|f| normalise(f.name()))
+                .unwrap_or_default()
+        })
         .collect();
 
     let (config_index, config_name) = names
         .iter()
         .enumerate()
-        .filter(|(_, n)| (n.as_str() == "config.json" || n.ends_with("/config.json")) && !n.starts_with("__macosx"))
+        .filter(|(_, n)| {
+            (n.as_str() == "config.json" || n.ends_with("/config.json"))
+                && !n.starts_with("__macosx")
+        })
         .min_by_key(|(_, n)| n.matches('/').count())
         .ok_or("no config.json in this zip")?;
     let dir = config_name[..config_name.len() - "config.json".len()].to_string();
@@ -318,23 +402,31 @@ pub fn load(path: &Path) -> Result<Pack> {
     let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
     let cfg: Value = serde_json::from_slice(text).map_err(|e| format!("bad config.json: {e}"))?;
 
-    let mut plan = Plan { down: vec![Vec::new(); SLOTS], up: vec![Vec::new(); SLOTS], ..Default::default() };
+    let mut plan = Plan {
+        down: vec![Vec::new(); SLOTS],
+        up: vec![Vec::new(); SLOTS],
+        ..Default::default()
+    };
     if cfg.get("definitions").is_some() {
         plan_v3(&cfg, &mut plan)?;
     } else {
         plan_v1(&cfg, &mut plan)?;
     }
 
-    let mut by_file: HashMap<&str, Vec<(u16, Option<(u64, u64)>)>> = HashMap::new();
+    let mut by_file: SourcesByFile = HashMap::new();
     for (i, s) in plan.sources.iter().enumerate() {
-        by_file.entry(&s.file).or_default().push((i as u16, s.range));
+        by_file
+            .entry(&s.file)
+            .or_default()
+            .push((i as u16, s.range));
     }
     let mut decoded: Vec<Option<Clip>> = plan.sources.iter().map(|_| None).collect();
     let mut total = 0;
     let mut problem = None;
     for (file, wanted) in &by_file {
         let result = match find_entry(&names, &dir, file) {
-            Some(i) => read_entry(&mut zip, i).and_then(|b| decode(b, file, wanted, &mut decoded, &mut total)),
+            Some(i) => read_entry(&mut zip, i)
+                .and_then(|b| decode(b, file, wanted, &mut decoded, &mut total)),
             None => Err(format!("{file} is missing from the zip")),
         };
         // One bad file only silences its keys.
@@ -347,14 +439,26 @@ pub fn load(path: &Path) -> Result<Pack> {
     let mut clips = Vec::new();
     let renumber: Vec<Option<u16>> = decoded
         .into_iter()
-        .map(|c| c.map(|c| { clips.push(c); (clips.len() - 1) as u16 }))
+        .map(|c| {
+            c.map(|c| {
+                clips.push(c);
+                (clips.len() - 1) as u16
+            })
+        })
         .collect();
     if clips.is_empty() {
         return Err(problem.unwrap_or_else(|| "this pack defines no keyboard sounds".into()));
     }
     let fix = |t: Vec<Vec<u16>>| -> Vec<Vec<u16>> {
-        t.into_iter().map(|l| l.into_iter().filter_map(|i| renumber[i as usize]).collect()).collect()
+        t.into_iter()
+            .map(|l| l.into_iter().filter_map(|i| renumber[i as usize]).collect())
+            .collect()
     };
     let name = cfg["name"].as_str().unwrap_or("sound pack").to_string();
-    Ok(Pack { name, clips, down: fix(plan.down), up: fix(plan.up) })
+    Ok(Pack {
+        name,
+        clips,
+        down: fix(plan.down),
+        up: fix(plan.up),
+    })
 }

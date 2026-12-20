@@ -16,7 +16,10 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-use crate::win::{wide, WM_CHECK_UPDATE, WM_CHOOSE, WM_CHOOSE_MOUSE, WM_DOWNLOAD_UPDATE, WM_TOGGLE_AUTO_UPDATE, WM_TOGGLE_MUTE, WM_TOGGLE_STARTUP, WM_VOLUME};
+use crate::win::{
+    wide, WM_CHECK_UPDATE, WM_CHOOSE, WM_CHOOSE_MOUSE, WM_DOWNLOAD_UPDATE, WM_TOGGLE_AUTO_UPDATE,
+    WM_TOGGLE_MUTE, WM_TOGGLE_STARTUP, WM_VOLUME,
+};
 
 const CLASS: &str = "clickity-ui";
 // Window and layout in 96-DPI units, matching Wisp's Settings geometry.
@@ -115,12 +118,24 @@ unsafe fn s(v: i32) -> i32 {
 }
 
 unsafe fn rect(a: [i32; 4]) -> RECT {
-    RECT { left: s(a[0]), top: s(a[1]), right: s(a[2]), bottom: s(a[3]) }
+    RECT {
+        left: s(a[0]),
+        top: s(a[1]),
+        right: s(a[2]),
+        bottom: s(a[3]),
+    }
 }
 
 fn open_link(url: &'static str) {
     std::thread::spawn(move || unsafe {
-        ShellExecuteW(null_mut(), wide("open").as_ptr(), wide(url).as_ptr(), null(), null(), SW_SHOWNORMAL);
+        ShellExecuteW(
+            null_mut(),
+            wide("open").as_ptr(),
+            wide(url).as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
     });
 }
 
@@ -163,7 +178,13 @@ unsafe fn disc(dc: HDC, cx: i32, cy: i32, radius: i32, fill: u32) {
     let brush = CreateSolidBrush(fill);
     let pen = CreatePen(PS_NULL, 0, fill);
     let (old_brush, old_pen) = (SelectObject(dc, brush), SelectObject(dc, pen));
-    Ellipse(dc, s(cx - radius), s(cy - radius), s(cx + radius), s(cy + radius));
+    Ellipse(
+        dc,
+        s(cx - radius),
+        s(cy - radius),
+        s(cx + radius),
+        s(cy + radius),
+    );
     SelectObject(dc, old_brush);
     SelectObject(dc, old_pen);
     DeleteObject(brush);
@@ -179,8 +200,35 @@ unsafe fn line(dc: HDC, color: u32, width: i32, from: (i32, i32), to: (i32, i32)
     DeleteObject(pen);
 }
 
-unsafe fn text(dc: HDC, value: &str, area: [i32; 4], face: &str, size: i32, weight: i32, tracking: i32, color: u32, align: u32) {
-    let font = CreateFontW(-s(size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, wide(face).as_ptr());
+// A drawing helper: the nine parameters are all distinct parts of one text run.
+#[allow(clippy::too_many_arguments)]
+unsafe fn text(
+    dc: HDC,
+    value: &str,
+    area: [i32; 4],
+    face: &str,
+    size: i32,
+    weight: i32,
+    tracking: i32,
+    color: u32,
+    align: u32,
+) {
+    let font = CreateFontW(
+        -s(size),
+        0,
+        0,
+        0,
+        weight,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        5,
+        0,
+        wide(face).as_ptr(),
+    );
     let old = SelectObject(dc, font);
     SetTextColor(dc, color);
     if tracking != 0 {
@@ -188,7 +236,13 @@ unsafe fn text(dc: HDC, value: &str, area: [i32; 4], face: &str, size: i32, weig
     }
     let mut r = rect(area);
     let value = wide(value);
-    DrawTextW(dc, value.as_ptr(), -1, &mut r, align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    DrawTextW(
+        dc,
+        value.as_ptr(),
+        -1,
+        &mut r,
+        align | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX,
+    );
     if tracking != 0 {
         SetTextCharacterExtra(dc, 0);
     }
@@ -198,7 +252,17 @@ unsafe fn text(dc: HDC, value: &str, area: [i32; 4], face: &str, size: i32, weig
 
 /// Headings and the wordmark: Display Black with Wisp's tight tracking.
 unsafe fn display(dc: HDC, value: &str, area: [i32; 4], size: i32, tracking: i32, align: u32) {
-    text(dc, value, area, DISPLAY_FACE, size, 900, tracking, TEXT, align);
+    text(
+        dc,
+        value,
+        area,
+        DISPLAY_FACE,
+        size,
+        900,
+        tracking,
+        TEXT,
+        align,
+    );
 }
 
 /// Row titles: Text Medium.
@@ -220,7 +284,7 @@ unsafe fn make_paper(w: i32, h: i32) -> HBITMAP {
     info.bmiHeader.biHeight = -h; // top-down
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB as u32;
+    info.bmiHeader.biCompression = BI_RGB;
 
     let mut bits: *mut c_void = null_mut();
     let bitmap = CreateDIBSection(null_mut(), &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
@@ -268,7 +332,13 @@ struct Spec {
 
 impl Spec {
     fn new(section: Option<&'static str>, label: &str, hint: &str, control: Control) -> Self {
-        Spec { section, label: label.into(), hint: hint.into(), subhint: String::new(), control }
+        Spec {
+            section,
+            label: label.into(),
+            hint: hint.into(),
+            subhint: String::new(),
+            control,
+        }
     }
 }
 
@@ -276,7 +346,10 @@ unsafe fn update_hint() -> String {
     let last = *std::ptr::addr_of!(LAST_CHECK);
     match *std::ptr::addr_of!(UPDATE_STATE) {
         s if s == UPD_CHECKING => "Checking GitHub releases…".into(),
-        s if s == UPD_AVAILABLE => format!("Clickity {} is available.", *std::ptr::addr_of!(UPDATE_VERSION)),
+        s if s == UPD_AVAILABLE => format!(
+            "Clickity {} is available.",
+            *std::ptr::addr_of!(UPDATE_VERSION)
+        ),
         s if s == UPD_FAILED => "Couldn't check for updates.".into(),
         _ if last == 0 => "Not checked yet.".into(),
         _ => format!("Up to date. Checked {}.", checked_ago(last, now_unix())),
@@ -297,13 +370,25 @@ pub(crate) fn checked_ago(last: u64, now: u64) -> String {
         "just now".into()
     } else if ago < 3600 {
         let m = ago / 60;
-        if m == 1 { "1 minute ago".into() } else { format!("{m} minutes ago") }
+        if m == 1 {
+            "1 minute ago".into()
+        } else {
+            format!("{m} minutes ago")
+        }
     } else if ago < 86_400 {
         let h = ago / 3600;
-        if h == 1 { "1 hour ago".into() } else { format!("{h} hours ago") }
+        if h == 1 {
+            "1 hour ago".into()
+        } else {
+            format!("{h} hours ago")
+        }
     } else {
         let d = ago / 86_400;
-        if d == 1 { "1 day ago".into() } else { format!("{d} days ago") }
+        if d == 1 {
+            "1 day ago".into()
+        } else {
+            format!("{d} days ago")
+        }
     }
 }
 
@@ -312,28 +397,84 @@ unsafe fn specs() -> Vec<Spec> {
     let pack_name = &*std::ptr::addr_of!(PACK_NAME);
     if *std::ptr::addr_of!(PAGE) == 1 {
         return vec![
-            Spec::new(Some("app"), "Clickity", "Mechanical Keyboard sounds from any sound packs.", Control::Value(VERSION.into())),
-            Spec::new(Some("maker"), "STIKI", "Sticky notes that stay at the edge of your screen.", Control::Chip("Open".into())),
+            Spec::new(
+                Some("app"),
+                "Clickity",
+                "Mechanical Keyboard sounds from any sound packs.",
+                Control::Value(VERSION.into()),
+            ),
+            Spec::new(
+                Some("maker"),
+                "STIKI",
+                "Sticky notes that stay at the edge of your screen.",
+                Control::Chip("Open".into()),
+            ),
         ];
     }
     let mouse_pack_path = &*std::ptr::addr_of!(MOUSE_PACK_PATH);
     let mouse_pack_name = &*std::ptr::addr_of!(MOUSE_PACK_NAME);
     // Each pack's name on the hint line, its full location below it.
-    let pack_hint = if pack_name.is_empty() { "No keyboard pack loaded." } else { pack_name.as_str() };
-    let mouse_hint = if mouse_pack_name.is_empty() { "No mouse pack loaded." } else { mouse_pack_name.as_str() };
+    let pack_hint = if pack_name.is_empty() {
+        "No keyboard pack loaded."
+    } else {
+        pack_name.as_str()
+    };
+    let mouse_hint = if mouse_pack_name.is_empty() {
+        "No mouse pack loaded."
+    } else {
+        mouse_pack_name.as_str()
+    };
     let update_button = match *std::ptr::addr_of!(UPDATE_STATE) {
         s if s == UPD_AVAILABLE => "Download",
         s if s == UPD_CHECKING => "Checking…",
         _ => "Check again",
     };
     vec![
-        Spec { section: Some("sound"), label: "Keyboard pack".into(), hint: pack_hint.into(), subhint: pack_path.clone(), control: Control::Chip("Choose ZIP".into()) },
-        Spec { section: None, label: "Mouse pack".into(), hint: mouse_hint.into(), subhint: mouse_pack_path.clone(), control: Control::Chip("Choose ZIP".into()) },
-        Spec::new(None, "Volume", "How loud key presses play.", Control::Slider),
-        Spec::new(Some("playback"), "Mute", "Silence key sounds without unloading the pack.", Control::Toggle(*std::ptr::addr_of!(MUTED_ON))),
-        Spec::new(Some("startup"), "Start with Windows", "Open Clickity when you sign in.", Control::Toggle(*std::ptr::addr_of!(STARTUP_ON))),
-        Spec::new(Some("updates"), "Check automatically", "Daily, except on metered connections.", Control::Toggle(*std::ptr::addr_of!(AUTO_UPDATE_ON))),
-        Spec { section: None, label: "Update status".into(), hint: update_hint(), subhint: String::new(), control: Control::Chip(update_button.into()) },
+        Spec {
+            section: Some("sound"),
+            label: "Keyboard pack".into(),
+            hint: pack_hint.into(),
+            subhint: pack_path.clone(),
+            control: Control::Chip("Choose ZIP".into()),
+        },
+        Spec {
+            section: None,
+            label: "Mouse pack".into(),
+            hint: mouse_hint.into(),
+            subhint: mouse_pack_path.clone(),
+            control: Control::Chip("Choose ZIP".into()),
+        },
+        Spec::new(
+            None,
+            "Volume",
+            "How loud key presses play.",
+            Control::Slider,
+        ),
+        Spec::new(
+            Some("playback"),
+            "Mute",
+            "Silence key sounds without unloading the pack.",
+            Control::Toggle(*std::ptr::addr_of!(MUTED_ON)),
+        ),
+        Spec::new(
+            Some("startup"),
+            "Start with Windows",
+            "Open Clickity when you sign in.",
+            Control::Toggle(*std::ptr::addr_of!(STARTUP_ON)),
+        ),
+        Spec::new(
+            Some("updates"),
+            "Check automatically",
+            "Daily, except on metered connections.",
+            Control::Toggle(*std::ptr::addr_of!(AUTO_UPDATE_ON)),
+        ),
+        Spec {
+            section: None,
+            label: "Update status".into(),
+            hint: update_hint(),
+            subhint: String::new(),
+            control: Control::Chip(update_button.into()),
+        },
     ]
 }
 
@@ -380,7 +521,13 @@ unsafe fn placed() -> Vec<Placed> {
 
 const fn chip_width(text: &str) -> i32 {
     let w = (text.len() as i32) * 7 + 23;
-    if w < 54 { 54 } else if w > 172 { 172 } else { w }
+    if w < 54 {
+        54
+    } else if w > 172 {
+        172
+    } else {
+        w
+    }
 }
 
 fn row_hit_code(row: &Placed) -> i32 {
@@ -445,10 +592,22 @@ unsafe fn paint(window: HWND) {
         let active = i == page;
         let mid = top + 16;
         let color = if active { TEXT } else { PLACEHOLDER };
-        line(dc, color, 1, (24, mid), (24 + if active { 16 } else { 10 }, mid));
+        line(
+            dc,
+            color,
+            1,
+            (24, mid),
+            (24 + if active { 16 } else { 10 }, mid),
+        );
         body(dc, name, [50, top, SIDEBAR - 8, top + 32], color, DT_LEFT);
     }
-    small(dc, VERSION, [24, H - 52, SIDEBAR - 24, H - 18], PLACEHOLDER, DT_LEFT);
+    small(
+        dc,
+        VERSION,
+        [24, H - 52, SIDEBAR - 24, H - 18],
+        PLACEHOLDER,
+        DT_LEFT,
+    );
 
     // Heading.
     let heading = format!("{}.", PAGES[page]);
@@ -457,7 +616,13 @@ unsafe fn paint(window: HWND) {
     // Rows.
     for row in placed() {
         if let Some(section) = row.section {
-            small(dc, section, [MAIN, row.top + 4, CONTENT - 8, row.top + 34], PLACEHOLDER, DT_LEFT);
+            small(
+                dc,
+                section,
+                [MAIN, row.top + 4, CONTENT - 8, row.top + 34],
+                PLACEHOLDER,
+                DT_LEFT,
+            );
         }
         if row.divider {
             line(dc, DIVIDER, 1, (CONTENT, row.top), (RIGHT, row.top));
@@ -484,7 +649,11 @@ unsafe fn paint(window: HWND) {
                 let w = chip_width(label);
                 let chip = [RIGHT - w, mid - 14, RIGHT, mid + 14];
                 let code = row_hit_code(&row);
-                let fill = if hover == code { rgb(0x30, 0x30, 0x2C) } else { TILE };
+                let fill = if hover == code {
+                    rgb(0x30, 0x30, 0x2C)
+                } else {
+                    TILE
+                };
                 panel(dc, chip, fill, CHIP_LINE, 14);
                 small(dc, label, chip, TEXT, DT_CENTER);
                 (chip[0], code)
@@ -495,31 +664,67 @@ unsafe fn paint(window: HWND) {
                 let x = left + (right - left) * vol / 200;
                 let mut tick = left;
                 while tick <= right {
-                    line(dc, rgb(0x46, 0x46, 0x42), 1, (tick, mid + 7), (tick, mid + 11));
+                    line(
+                        dc,
+                        rgb(0x46, 0x46, 0x42),
+                        1,
+                        (tick, mid + 7),
+                        (tick, mid + 11),
+                    );
                     tick += 15;
                 }
                 line(dc, TRACK_OFF, 2, (left, mid), (right, mid));
                 line(dc, PAGE_ACCENT, 2, (left, mid), (x, mid));
                 disc(dc, x, mid + 1, 8, rgb(0, 0, 0));
                 disc(dc, x, mid, 8, KNOB_METAL);
-                small(dc, &vol.to_string(), [right + 4, mid - 11, RIGHT, mid + 11], SUBTEXT, DT_RIGHT);
+                small(
+                    dc,
+                    &vol.to_string(),
+                    [right + 4, mid - 11, RIGHT, mid + 11],
+                    SUBTEXT,
+                    DT_RIGHT,
+                );
                 (left - 8, -1)
             }
             Control::Value(value) => {
-                small(dc, value, [RIGHT - 120, mid - 11, RIGHT, mid + 11], SUBTEXT, DT_RIGHT);
+                small(
+                    dc,
+                    value,
+                    [RIGHT - 120, mid - 11, RIGHT, mid + 11],
+                    SUBTEXT,
+                    DT_RIGHT,
+                );
                 (RIGHT - 120, -1)
             }
         };
         let _ = hit_code;
         let label_right = control_left - 12;
-        body(dc, &row.label, [CONTENT, label_top, label_right, label_top + 20], TEXT, DT_LEFT);
+        body(
+            dc,
+            &row.label,
+            [CONTENT, label_top, label_right, label_top + 20],
+            TEXT,
+            DT_LEFT,
+        );
         if !row.hint.is_empty() {
-            small(dc, &row.hint, [CONTENT, label_top + 20, label_right, row.bottom - 2], SUBTEXT, DT_LEFT);
+            small(
+                dc,
+                &row.hint,
+                [CONTENT, label_top + 20, label_right, row.bottom - 2],
+                SUBTEXT,
+                DT_LEFT,
+            );
         }
         if !row.subhint.is_empty() {
             // Below everything else in the row, across the full content
             // width, so a long path shows in full.
-            small(dc, &row.subhint, [CONTENT, row.bottom - 24, RIGHT, row.bottom - 4], SUBTEXT, DT_LEFT);
+            small(
+                dc,
+                &row.subhint,
+                [CONTENT, row.bottom - 24, RIGHT, row.bottom - 4],
+                SUBTEXT,
+                DT_LEFT,
+            );
         }
     }
 
@@ -531,7 +736,10 @@ unsafe fn paint(window: HWND) {
 }
 
 fn point(lparam: LPARAM) -> (i32, i32) {
-    (((lparam & 0xffff) as i16) as i32, (((lparam >> 16) & 0xffff) as i16) as i32)
+    (
+        ((lparam & 0xffff) as i16) as i32,
+        (((lparam >> 16) & 0xffff) as i16) as i32,
+    )
 }
 
 unsafe fn inside(area: [i32; 4], x: i32, y: i32) -> bool {
@@ -579,7 +787,12 @@ unsafe fn set_hover(code: i32, window: HWND) {
     }
 }
 
-unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+unsafe extern "system" fn window_proc(
+    window: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
     match msg {
         WM_PAINT => paint(window),
         WM_ERASEBKGND => return 1, // we paint everything ourselves
@@ -596,7 +809,9 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
             // Slider rows start a drag.
             let mut on_slider = false;
             for row in placed() {
-                if row.control == Control::Slider && inside([CONTENT, row.top, RIGHT, row.bottom], x, y) {
+                if row.control == Control::Slider
+                    && inside([CONTENT, row.top, RIGHT, row.bottom], x, y)
+                {
                     on_slider = true;
                 }
             }
@@ -619,11 +834,21 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                     PAGE = (code - HIT_NAV) as usize;
                     InvalidateRect(window, null(), 0);
                 }
-                HIT_CHOOSE => { PostMessageW(OWNER, WM_CHOOSE, 0, 0); }
-                HIT_CHOOSE_MOUSE => { PostMessageW(OWNER, WM_CHOOSE_MOUSE, 0, 0); }
-                HIT_MUTE => { PostMessageW(OWNER, WM_TOGGLE_MUTE, 0, 0); }
-                HIT_STARTUP => { PostMessageW(OWNER, WM_TOGGLE_STARTUP, 0, 0); }
-                HIT_AUTOUPDATE => { PostMessageW(OWNER, WM_TOGGLE_AUTO_UPDATE, 0, 0); }
+                HIT_CHOOSE => {
+                    PostMessageW(OWNER, WM_CHOOSE, 0, 0);
+                }
+                HIT_CHOOSE_MOUSE => {
+                    PostMessageW(OWNER, WM_CHOOSE_MOUSE, 0, 0);
+                }
+                HIT_MUTE => {
+                    PostMessageW(OWNER, WM_TOGGLE_MUTE, 0, 0);
+                }
+                HIT_STARTUP => {
+                    PostMessageW(OWNER, WM_TOGGLE_STARTUP, 0, 0);
+                }
+                HIT_AUTOUPDATE => {
+                    PostMessageW(OWNER, WM_TOGGLE_AUTO_UPDATE, 0, 0);
+                }
                 HIT_UPDATE_STATUS => {
                     if *std::ptr::addr_of!(UPDATE_STATE) == UPD_AVAILABLE {
                         // The tray owner downloads the installer itself and
@@ -633,7 +858,9 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
                         PostMessageW(OWNER, WM_CHECK_UPDATE, 0, 0);
                     }
                 }
-                HIT_STIKI => { open_link(STIKI); }
+                HIT_STIKI => {
+                    open_link(STIKI);
+                }
                 _ => {}
             }
         }
@@ -643,7 +870,10 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
             ScreenToClient(window, &mut p);
             let packed = (p.x as u16 as isize) | ((p.y as u16 as isize) << 16);
             let over = hit(packed) >= 0;
-            SetCursor(LoadCursorW(null_mut(), if over { IDC_HAND } else { IDC_ARROW }));
+            SetCursor(LoadCursorW(
+                null_mut(),
+                if over { IDC_HAND } else { IDC_ARROW },
+            ));
             return 1;
         }
         // Closing only closes the window; sounds keep playing from the tray.
@@ -663,7 +893,9 @@ unsafe extern "system" fn window_proc(window: HWND, msg: u32, wparam: WPARAM, lp
 
 pub unsafe fn set_keyboard_pack(name: &str, path: Option<&std::path::Path>) {
     PACK_NAME = name.to_string();
-    PACK_PATH = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    PACK_PATH = path
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     if !WINDOW.is_null() {
         InvalidateRect(WINDOW, null(), 0);
     }
@@ -671,7 +903,9 @@ pub unsafe fn set_keyboard_pack(name: &str, path: Option<&std::path::Path>) {
 
 pub unsafe fn set_mouse_pack(name: &str, path: Option<&std::path::Path>) {
     MOUSE_PACK_NAME = name.to_string();
-    MOUSE_PACK_PATH = path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    MOUSE_PACK_PATH = path
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
     if !WINDOW.is_null() {
         InvalidateRect(WINDOW, null(), 0);
     }
@@ -738,20 +972,53 @@ pub unsafe fn show(owner: HWND) {
     let (width, height) = (s(W), s(H));
     PAPER_BITMAP = make_paper(width, height);
     let style = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let mut outer = RECT { left: 0, top: 0, right: width, bottom: height };
+    let mut outer = RECT {
+        left: 0,
+        top: 0,
+        right: width,
+        bottom: height,
+    };
     AdjustWindowRectEx(&mut outer, style, 0, 0);
     let (outer_w, outer_h) = (outer.right - outer.left, outer.bottom - outer.top);
     let x = (GetSystemMetrics(SM_CXSCREEN) - outer_w) / 2;
     let y = ((GetSystemMetrics(SM_CYSCREEN) - outer_h) / 2 - 20).max(0);
-    WINDOW = CreateWindowExW(0, class.as_ptr(), wide("Clickity").as_ptr(), style, x, y, outer_w, outer_h, null_mut(), null_mut(), instance, null());
+    WINDOW = CreateWindowExW(
+        0,
+        class.as_ptr(),
+        wide("Clickity").as_ptr(),
+        style,
+        x,
+        y,
+        outer_w,
+        outer_h,
+        null_mut(),
+        null_mut(),
+        instance,
+        null(),
+    );
     if !WINDOW.is_null() {
         use windows_sys::Win32::Graphics::Dwm::*;
         let dark: i32 = 1;
         let caption: u32 = BACKGROUND;
         let title_text: u32 = TEXT;
-        let _ = DwmSetWindowAttribute(WINDOW, DWMWA_USE_IMMERSIVE_DARK_MODE as u32, &dark as *const i32 as *const c_void, size_of::<i32>() as u32);
-        let _ = DwmSetWindowAttribute(WINDOW, DWMWA_CAPTION_COLOR as u32, &caption as *const u32 as *const c_void, size_of::<u32>() as u32);
-        let _ = DwmSetWindowAttribute(WINDOW, DWMWA_TEXT_COLOR as u32, &title_text as *const u32 as *const c_void, size_of::<u32>() as u32);
+        let _ = DwmSetWindowAttribute(
+            WINDOW,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &dark as *const i32 as *const c_void,
+            size_of::<i32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            WINDOW,
+            DWMWA_CAPTION_COLOR as u32,
+            &caption as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+        let _ = DwmSetWindowAttribute(
+            WINDOW,
+            DWMWA_TEXT_COLOR as u32,
+            &title_text as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
     }
     ShowWindow(WINDOW, SW_SHOW);
     SetForegroundWindow(WINDOW);

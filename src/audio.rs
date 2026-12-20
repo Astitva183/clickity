@@ -42,10 +42,20 @@ impl Mixer {
     fn fill<T: SizedSample + FromSample<f32>>(&mut self, out: &mut [T]) {
         while let Ok((mouse, clip)) = self.incoming.try_recv() {
             // Use a free voice, else replace the one that has played longest.
-            let slot = self.voices.iter().position(Option::is_none).unwrap_or_else(|| {
-                (0..VOICES).max_by_key(|&i| self.voices[i].map_or(0, |v| v.pos)).unwrap_or(0)
+            let slot = self
+                .voices
+                .iter()
+                .position(Option::is_none)
+                .unwrap_or_else(|| {
+                    (0..VOICES)
+                        .max_by_key(|&i| self.voices[i].map_or(0, |v| v.pos))
+                        .unwrap_or(0)
+                });
+            self.voices[slot] = Some(Voice {
+                mouse,
+                clip,
+                pos: 0,
             });
-            self.voices[slot] = Some(Voice { mouse, clip, pos: 0 });
         }
         let gain = VOLUME.load(Ordering::Relaxed) as f32 / 100.0 / 32768.0;
         for frame in out.chunks_mut(self.out_channels) {
@@ -72,17 +82,28 @@ impl Mixer {
                 let next = (i + 1).min(frames - 1);
                 let at = |f: usize, c: usize| clip.data[f * ch + c] as f32;
                 let l = at(i, 0) + (at(next, 0) - at(i, 0)) * t;
-                let r = if ch == 2 { at(i, 1) + (at(next, 1) - at(i, 1)) * t } else { l };
+                let r = if ch == 2 {
+                    at(i, 1) + (at(next, 1) - at(i, 1)) * t
+                } else {
+                    l
+                };
                 left += l;
                 right += r;
                 v.pos += ((clip.rate as u64) << 32) / self.out_rate as u64;
             }
-            let (l, r) = ((left * gain).clamp(-1.0, 1.0), (right * gain).clamp(-1.0, 1.0));
+            let (l, r) = (
+                (left * gain).clamp(-1.0, 1.0),
+                (right * gain).clamp(-1.0, 1.0),
+            );
             if frame.len() == 1 {
                 frame[0] = T::from_sample((l + r) * 0.5);
             } else {
                 for (c, s) in frame.iter_mut().enumerate() {
-                    *s = T::from_sample(match c { 0 => l, 1 => r, _ => 0.0 });
+                    *s = T::from_sample(match c {
+                        0 => l,
+                        1 => r,
+                        _ => 0.0,
+                    });
                 }
             }
         }
@@ -97,7 +118,9 @@ struct Output {
 }
 
 fn open(kb: Option<Arc<Pack>>, mouse: Option<Arc<Pack>>) -> Result<Output, String> {
-    let device = cpal::default_host().default_output_device().ok_or("no audio output device")?;
+    let device = cpal::default_host()
+        .default_output_device()
+        .ok_or("no audio output device")?;
     let supported = device.default_output_config().map_err(|e| e.to_string())?;
     let config = supported.config();
     let (play, incoming) = mpsc::sync_channel(64);
@@ -133,7 +156,12 @@ fn open(kb: Option<Arc<Pack>>, mouse: Option<Arc<Pack>>) -> Result<Output, Strin
         F::I32 => build::<i32>(&device, &config, mixer, broken.clone()),
         other => Err(format!("unsupported sample format {other}")),
     }?;
-    Ok(Output { stream, play, broken, paused: false })
+    Ok(Output {
+        stream,
+        play,
+        broken,
+        paused: false,
+    })
 }
 
 fn longest(kb: &Option<Arc<Pack>>, mouse: &Option<Arc<Pack>>) -> Duration {
@@ -154,7 +182,13 @@ fn run(inbox: Receiver<Msg>) {
     let mut tail = Duration::ZERO; // longest clip in either pack
     loop {
         // With no stream open this blocks until a key arrives.
-        let wait = output.as_ref().map(|o| if o.paused { CLOSE_AFTER } else { tail + PAUSE_AFTER });
+        let wait = output.as_ref().map(|o| {
+            if o.paused {
+                CLOSE_AFTER
+            } else {
+                tail + PAUSE_AFTER
+            }
+        });
         let msg = match wait {
             None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
             Some(d) => inbox.recv_timeout(d),
@@ -180,14 +214,33 @@ fn run(inbox: Receiver<Msg>) {
                 // Mouse slots prefer the mouse pack, keys the keyboard
                 // pack; either falls back to the other pack's definitions.
                 let picked = if key >= keys::MOUSE_LEFT {
-                    mouse_pack.as_ref().and_then(|p| p.pick(key, pressed, random as usize)).map(|c| (true, c))
-                        .or_else(|| kb.as_ref().and_then(|p| p.pick(key, pressed, random as usize)).map(|c| (false, c)))
+                    mouse_pack
+                        .as_ref()
+                        .and_then(|p| p.pick(key, pressed, random as usize))
+                        .map(|c| (true, c))
+                        .or_else(|| {
+                            kb.as_ref()
+                                .and_then(|p| p.pick(key, pressed, random as usize))
+                                .map(|c| (false, c))
+                        })
                 } else {
-                    kb.as_ref().and_then(|p| p.pick(key, pressed, random as usize)).map(|c| (false, c))
-                        .or_else(|| mouse_pack.as_ref().and_then(|p| p.pick(key, pressed, random as usize)).map(|c| (true, c)))
+                    kb.as_ref()
+                        .and_then(|p| p.pick(key, pressed, random as usize))
+                        .map(|c| (false, c))
+                        .or_else(|| {
+                            mouse_pack
+                                .as_ref()
+                                .and_then(|p| p.pick(key, pressed, random as usize))
+                                .map(|c| (true, c))
+                        })
                 };
-                let Some((is_mouse, clip)) = picked else { continue };
-                if output.as_ref().is_some_and(|o| o.broken.load(Ordering::Relaxed)) {
+                let Some((is_mouse, clip)) = picked else {
+                    continue;
+                };
+                if output
+                    .as_ref()
+                    .is_some_and(|o| o.broken.load(Ordering::Relaxed))
+                {
                     output = None;
                 }
                 if output.is_none() {

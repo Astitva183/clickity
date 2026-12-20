@@ -89,7 +89,10 @@ struct UpdateData {
 }
 
 fn now_unix() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 fn checked_ago(last: u64, now: u64) -> String {
@@ -98,13 +101,25 @@ fn checked_ago(last: u64, now: u64) -> String {
         "just now".into()
     } else if ago < 3600 {
         let m = ago / 60;
-        if m == 1 { "1 minute ago".into() } else { format!("{m} minutes ago") }
+        if m == 1 {
+            "1 minute ago".into()
+        } else {
+            format!("{m} minutes ago")
+        }
     } else if ago < 86_400 {
         let h = ago / 3600;
-        if h == 1 { "1 hour ago".into() } else { format!("{h} hours ago") }
+        if h == 1 {
+            "1 hour ago".into()
+        } else {
+            format!("{h} hours ago")
+        }
     } else {
         let d = ago / 86_400;
-        if d == 1 { "1 day ago".into() } else { format!("{d} days ago") }
+        if d == 1 {
+            "1 day ago".into()
+        } else {
+            format!("{d} days ago")
+        }
     }
 }
 
@@ -115,12 +130,21 @@ fn update_hint(shared: &Shared) -> String {
         UPD_AVAILABLE => format!("Clickity {} is available.", s.version),
         UPD_FAILED => "Couldn't check for updates.".into(),
         _ if s.last_check == 0 => "Not checked yet.".into(),
-        _ => format!("Up to date. Checked {}.", checked_ago(s.last_check, now_unix())),
+        _ => format!(
+            "Up to date. Checked {}.",
+            checked_ago(s.last_check, now_unix())
+        ),
     }
 }
 
 fn is_newer(remote: &str, local: &str) -> bool {
-    let num = |s: &str| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0);
+    let num = |s: &str| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u64>()
+            .unwrap_or(0)
+    };
     let mut remote = remote.split('.').map(num);
     let mut local = local.split('.').map(num);
     loop {
@@ -135,7 +159,14 @@ fn is_newer(remote: &str, local: &str) -> bool {
 
 fn fetch_latest() -> Option<(String, String)> {
     let out = std::process::Command::new("curl")
-        .args(["-fsSL", "--max-time", "10", "-H", "Accept: application/vnd.github+json", RELEASES_API])
+        .args([
+            "-fsSL",
+            "--max-time",
+            "10",
+            "-H",
+            "Accept: application/vnd.github+json",
+            RELEASES_API,
+        ])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -144,7 +175,10 @@ fn fetch_latest() -> Option<(String, String)> {
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let tag = value.get("tag_name")?.as_str()?;
     let url = value.get("html_url")?.as_str()?;
-    Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), url.to_string()))
+    Some((
+        tag.strip_prefix('v').unwrap_or(tag).to_string(),
+        url.to_string(),
+    ))
 }
 
 fn spawn_update_check(shared: Arc<Shared>) {
@@ -208,16 +242,26 @@ fn autostart_exe() -> String {
             return appimage;
         }
     }
-    std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_else(|_| "clickity".into())
+    std::env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "clickity".into())
 }
 
 fn set_autostart(shared: &Arc<Shared>, on: bool) {
     let Some(path) = autostart_path() else { return };
     if on {
-        let kb = shared.keyboard.lock().unwrap().as_ref().map(|(p, _)| p.clone());
+        let kb = shared
+            .keyboard
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(p, _)| p.clone());
         let mut exec = autostart_exe();
         if let Some(p) = kb {
-            exec = format!("\"{exec}\" \"{}\"", p.display().to_string().replace('"', "\\\""));
+            exec = format!(
+                "\"{exec}\" \"{}\"",
+                p.display().to_string().replace('"', "\\\"")
+            );
         } else {
             exec = format!("\"{exec}\"");
         }
@@ -275,7 +319,11 @@ impl ksni::Tray for ClickityTray {
             .unwrap_or_else(|| "no sound pack".into());
         format!(
             "Clickity - {name}{}",
-            if self.shared.muted.load(Ordering::Relaxed) { " (muted)" } else { "" }
+            if self.shared.muted.load(Ordering::Relaxed) {
+                " (muted)"
+            } else {
+                ""
+            }
         )
     }
 
@@ -339,7 +387,12 @@ impl ksni::Tray for ClickityTray {
                 ..Default::default()
             }
             .into(),
-            SubMenu { label: "Volume".into(), submenu: volumes, ..Default::default() }.into(),
+            SubMenu {
+                label: "Volume".into(),
+                submenu: volumes,
+                ..Default::default()
+            }
+            .into(),
             CheckmarkItem {
                 label: "Start with Linux".into(),
                 checked: autostart_on(),
@@ -386,7 +439,11 @@ fn choose_pack(shared: &Arc<Shared>, mouse: bool) {
     invoke_main(shared, move |shared| {
         let Some(window) = main_window() else { return };
         let dialog = gtk4::FileChooserNative::new(
-            Some(if mouse { "Choose a mouse sound pack (.zip)" } else { "Choose a Mechvibes sound pack (.zip)" }),
+            Some(if mouse {
+                "Choose a mouse sound pack (.zip)"
+            } else {
+                "Choose a Mechvibes sound pack (.zip)"
+            }),
             Some(&window),
             gtk4::FileChooserAction::Open,
             Some("_Open"),
@@ -403,7 +460,10 @@ fn choose_pack(shared: &Arc<Shared>, mouse: bool) {
                 if let Some(file) = chooser.file() {
                     if let Some(path) = file.path() {
                         if let Err(e) = load_pack(&shared, path.clone(), mouse) {
-                            error_dialog(&shared, &format!("Could not load {}\n\n{e}", path.display()));
+                            error_dialog(
+                                &shared,
+                                &format!("Could not load {}\n\n{e}", path.display()),
+                            );
                         } else {
                             refresh_labels(&shared);
                             refresh_tray(&shared);
@@ -439,13 +499,35 @@ fn refresh_labels(shared: &Arc<Shared>) {
         };
         {
             let kb = shared.keyboard.lock().unwrap();
-            text(&w.kb_name, &kb.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| "No keyboard pack loaded.".into()));
-            text(&w.kb_path, &kb.as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default());
+            text(
+                &w.kb_name,
+                &kb.as_ref()
+                    .map(|(_, n)| n.clone())
+                    .unwrap_or_else(|| "No keyboard pack loaded.".into()),
+            );
+            text(
+                &w.kb_path,
+                &kb.as_ref()
+                    .map(|(p, _)| p.display().to_string())
+                    .unwrap_or_default(),
+            );
         }
         {
             let mouse = shared.mouse.lock().unwrap();
-            text(&w.mouse_name, &mouse.as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| "No mouse pack loaded.".into()));
-            text(&w.mouse_path, &mouse.as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default());
+            text(
+                &w.mouse_name,
+                &mouse
+                    .as_ref()
+                    .map(|(_, n)| n.clone())
+                    .unwrap_or_else(|| "No mouse pack loaded.".into()),
+            );
+            text(
+                &w.mouse_path,
+                &mouse
+                    .as_ref()
+                    .map(|(p, _)| p.display().to_string())
+                    .unwrap_or_default(),
+            );
         }
         text(&w.update_text, &update_hint(shared));
         {
@@ -595,7 +677,11 @@ fn build_window(app: &gtk4::Application, shared: &Arc<Shared>) -> gtk4::Applicat
     });
     with_widgets(|w| w.mute_switch = Some(mute_switch.clone()));
     root.append(&heading("playback"));
-    root.append(&row("Mute", "Silence key sounds without unloading the pack.", &mute_switch));
+    root.append(&row(
+        "Mute",
+        "Silence key sounds without unloading the pack.",
+        &mute_switch,
+    ));
 
     // Startup
     let startup_switch = gtk4::Switch::new();
@@ -607,7 +693,11 @@ fn build_window(app: &gtk4::Application, shared: &Arc<Shared>) -> gtk4::Applicat
     });
     with_widgets(|w| w.startup_switch = Some(startup_switch.clone()));
     root.append(&heading("startup"));
-    root.append(&row("Start with Linux", "Open Clickity when you sign in.", &startup_switch));
+    root.append(&row(
+        "Start with Linux",
+        "Open Clickity when you sign in.",
+        &startup_switch,
+    ));
 
     // Updates
     let auto_switch = gtk4::Switch::new();
@@ -621,7 +711,11 @@ fn build_window(app: &gtk4::Application, shared: &Arc<Shared>) -> gtk4::Applicat
     });
     with_widgets(|w| w.auto_switch = Some(auto_switch.clone()));
     root.append(&heading("updates"));
-    root.append(&row("Check automatically", "Daily, except on metered connections.", &auto_switch));
+    root.append(&row(
+        "Check automatically",
+        "Daily, except on metered connections.",
+        &auto_switch,
+    ));
 
     let update_button = gtk4::Button::with_label("Check again");
     let s_upd = shared.clone();
@@ -631,7 +725,10 @@ fn build_window(app: &gtk4::Application, shared: &Arc<Shared>) -> gtk4::Applicat
             (s.state, s.url.clone())
         };
         if state == UPD_AVAILABLE {
-            let _ = gtk4::gio::AppInfo::launch_default_for_uri(&url, None::<&gtk4::gio::AppLaunchContext>);
+            let _ = gtk4::gio::AppInfo::launch_default_for_uri(
+                &url,
+                None::<&gtk4::gio::AppLaunchContext>,
+            );
         } else {
             spawn_update_check(s_upd.clone());
         }
@@ -652,14 +749,26 @@ fn build_window(app: &gtk4::Application, shared: &Arc<Shared>) -> gtk4::Applicat
     root.append(&heading("about"));
     let version_label = label(VERSION, true);
     version_label.set_xalign(1.0);
-    root.append(&row("Clickity", "Mechanical Keyboard sounds from any sound packs.", &version_label));
+    root.append(&row(
+        "Clickity",
+        "Mechanical Keyboard sounds from any sound packs.",
+        &version_label,
+    ));
     let stiki_button = gtk4::Button::with_label("Open");
     stiki_button.connect_clicked(|_| {
-        let _ = gtk4::gio::AppInfo::launch_default_for_uri(STIKI, None::<&gtk4::gio::AppLaunchContext>);
+        let _ =
+            gtk4::gio::AppInfo::launch_default_for_uri(STIKI, None::<&gtk4::gio::AppLaunchContext>);
     });
-    root.append(&row("STIKI", "Sticky notes that stay at the edge of your screen.", &stiki_button));
+    root.append(&row(
+        "STIKI",
+        "Sticky notes that stay at the edge of your screen.",
+        &stiki_button,
+    ));
 
-    let hint = label("Keyboard access: sudo usermod -aG input $USER, then log out and in.", true);
+    let hint = label(
+        "Keyboard access: sudo usermod -aG input $USER, then log out and in.",
+        true,
+    );
     root.append(&hint);
 
     window.set_child(Some(&root));
@@ -696,13 +805,20 @@ pub fn run(
         keyboard: Mutex::new(keyboard),
         mouse: Mutex::new(mouse),
         auto_update: Mutex::new(true),
-        update: Mutex::new(UpdateData { state: UPD_IDLE, version: String::new(), url: String::new(), last_check: 0 }),
+        update: Mutex::new(UpdateData {
+            state: UPD_IDLE,
+            version: String::new(),
+            url: String::new(),
+            last_check: 0,
+        }),
         tray_available: AtomicBool::new(false),
     });
 
     // Tray (background service; absent on desktops with no SNI host).
     // The handle must stay alive for the app's lifetime.
-    let tray = ClickityTray { shared: shared.clone() };
+    let tray = ClickityTray {
+        shared: shared.clone(),
+    };
     let _tray_handle = match tray.spawn() {
         Ok(handle) => {
             shared.tray_available.store(true, Ordering::Relaxed);

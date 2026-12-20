@@ -21,9 +21,11 @@ pub fn config_dir() -> Option<PathBuf> {
     }
     #[cfg(target_os = "macos")]
     {
-        std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .map(|d| d.join("Library").join("Application Support").join("Clickity"))
+        std::env::var_os("HOME").map(PathBuf::from).map(|d| {
+            d.join("Library")
+                .join("Application Support")
+                .join("Clickity")
+        })
     }
     #[cfg(target_os = "linux")]
     {

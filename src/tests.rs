@@ -4,15 +4,29 @@ use std::path::PathBuf;
 /// Loads every zip in $PACKS (real Mechvibes packs) and checks common keys.
 #[test]
 fn real_packs_load() {
-    let Some(dir) = std::env::var_os("PACKS") else { return };
+    let Some(dir) = std::env::var_os("PACKS") else {
+        return;
+    };
     let mut count = 0;
     for e in std::fs::read_dir(PathBuf::from(dir)).unwrap().flatten() {
         let p = pack::load(&e.path()).unwrap_or_else(|x| panic!("{:?}: {x}", e.path()));
         for n in ["KeyA", "Space", "Enter", "Backspace", "ArrowUp"] {
-            let c = p.pick(keys::from_name(n).unwrap(), true, 1).unwrap_or_else(|| panic!("{:?} {n}", e.path()));
-            assert!(p.clips[c as usize].data.iter().any(|s| *s != 0), "{:?} {n} is silent", e.path());
+            let c = p
+                .pick(keys::from_name(n).unwrap(), true, 1)
+                .unwrap_or_else(|| panic!("{:?} {n}", e.path()));
+            assert!(
+                p.clips[c as usize].data.iter().any(|s| *s != 0),
+                "{:?} {n} is silent",
+                e.path()
+            );
         }
-        println!("{:<28} keys {:3} clips {:3} pcm {:5} KB", e.file_name().to_string_lossy(), p.defined_keys(), p.clips.len(), p.pcm_bytes() / 1024);
+        println!(
+            "{:<28} keys {:3} clips {:3} pcm {:5} KB",
+            e.file_name().to_string_lossy(),
+            p.defined_keys(),
+            p.clips.len(),
+            p.pcm_bytes() / 1024
+        );
         count += 1;
     }
     assert!(count > 0);
@@ -20,7 +34,15 @@ fn real_packs_load() {
 
 #[test]
 fn key_codes_agree() {
-    for (code, name) in [(30, "KeyA"), (57, "Space"), (3612, "NumpadEnter"), (57416, "ArrowUp"), (61000, "ArrowUp"), (3675, "MetaLeft"), (87, "F11")] {
+    for (code, name) in [
+        (30, "KeyA"),
+        (57, "Space"),
+        (3612, "NumpadEnter"),
+        (57416, "ArrowUp"),
+        (61000, "ArrowUp"),
+        (3675, "MetaLeft"),
+        (87, "F11"),
+    ] {
         assert_eq!(keys::from_iohook(code), keys::from_name(name), "{name}");
     }
 }
@@ -35,7 +57,10 @@ fn release_versions_compare() {
     assert!(!is_newer("1.0.0", "1.0.0"));
     assert!(!is_newer("0.9.9", "1.0.0"));
     let body = r#"{"tag_name":"v1.2.3","html_url":"https://example.com/r"}"#;
-    assert_eq!(parse_release_json(body), Some(("1.2.3".into(), "https://example.com/r".into())));
+    assert_eq!(
+        parse_release_json(body),
+        Some(("1.2.3".into(), "https://example.com/r".into()))
+    );
     assert_eq!(parse_release_json("{}"), None);
 }
 
@@ -59,16 +84,28 @@ fn mouse_packs_load_and_pick() {
     assert!(gpro.pick(crate::keys::MOUSE_MIDDLE, true, 0).is_some());
     assert!(gpro.pick(crate::keys::MOUSE_WHEEL_UP, true, 0).is_some());
     assert!(gpro.pick(crate::keys::MOUSE_WHEEL_DOWN, true, 0).is_some());
-    assert!(gpro.pick(crate::keys::MOUSE_LEFT, false, 0).is_none(), "no release sound in this pack");
-    assert!(gpro.pick(30, true, 0).is_none(), "mouse pack: keyboard stays silent");
+    assert!(
+        gpro.pick(crate::keys::MOUSE_LEFT, false, 0).is_none(),
+        "no release sound in this pack"
+    );
+    assert!(
+        gpro.pick(30, true, 0).is_none(),
+        "mouse pack: keyboard stays silent"
+    );
     let soft = pack::load(&dir.join("soft-click.zip")).unwrap();
     assert!(soft.pick(crate::keys::MOUSE_MIDDLE, true, 0).is_some());
     assert!(gpro.defines_mouse() && !gpro.defines_keyboard());
     assert_eq!(keys::from_name("MouseWheelUp"), Some(keys::MOUSE_WHEEL_UP));
-    assert_eq!(keys::from_name("MouseWheelDown"), Some(keys::MOUSE_WHEEL_DOWN));
+    assert_eq!(
+        keys::from_name("MouseWheelDown"),
+        Some(keys::MOUSE_WHEEL_DOWN)
+    );
     let kb = pack::load(&dir.join("Creamy-Thock.zip")).unwrap();
     assert!(kb.defines_keyboard() && !kb.defines_mouse());
-    assert!(kb.pick(crate::keys::MOUSE_LEFT, true, 0).is_none(), "keyboard pack: clicks stay silent");
+    assert!(
+        kb.pick(crate::keys::MOUSE_LEFT, true, 0).is_none(),
+        "keyboard pack: clicks stay silent"
+    );
     assert!(kb.pick(30, true, 0).is_some(), "KeyA still sounds");
 }
 

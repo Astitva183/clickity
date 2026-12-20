@@ -7,37 +7,118 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
-const USAGE: &str = "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
+const USAGE: &str =
+    "usage: clickity PACK.zip [--mouse MOUSEPACK.zip] [--volume 0-200] [--demo | --check]";
 
 /// macOS virtual key codes (HIToolbox `Events.h`) mapped to the
 /// browser-style key names sound packs use.
 fn key_name(code: u16) -> Option<&'static str> {
     Some(match code {
-        0x00 => "KeyA", 0x01 => "KeyS", 0x02 => "KeyD", 0x03 => "KeyF", 0x04 => "KeyH",
-        0x05 => "KeyG", 0x06 => "KeyZ", 0x07 => "KeyX", 0x08 => "KeyC", 0x09 => "KeyV",
-        0x0B => "KeyB", 0x0C => "KeyQ", 0x0D => "KeyW", 0x0E => "KeyE", 0x0F => "KeyR",
-        0x10 => "KeyY", 0x11 => "KeyT", 0x12 => "Digit1", 0x13 => "Digit2", 0x14 => "Digit3",
-        0x15 => "Digit4", 0x16 => "Digit6", 0x17 => "Digit5", 0x18 => "Equal", 0x19 => "Digit9",
-        0x1A => "Digit7", 0x1B => "Minus", 0x1C => "Digit8", 0x1D => "Digit0", 0x1E => "BracketRight",
-        0x1F => "KeyO", 0x20 => "KeyU", 0x21 => "BracketLeft", 0x22 => "KeyI", 0x23 => "KeyP",
-        0x24 => "Enter", 0x25 => "KeyL", 0x26 => "KeyJ", 0x27 => "Quote", 0x28 => "KeyK",
-        0x29 => "Semicolon", 0x2A => "Backslash", 0x2B => "Comma", 0x2C => "Slash", 0x2D => "KeyN",
-        0x2E => "KeyM", 0x2F => "Period", 0x30 => "Tab", 0x31 => "Space", 0x32 => "Backquote",
-        0x33 => "Backspace", 0x34 => "Enter", 0x35 => "Escape",
-        0x36 => "MetaRight", 0x37 => "MetaLeft", 0x38 => "ShiftLeft", 0x39 => "CapsLock",
-        0x3A => "AltLeft", 0x3B => "ControlLeft", 0x3C => "ShiftRight", 0x3D => "AltRight",
+        0x00 => "KeyA",
+        0x01 => "KeyS",
+        0x02 => "KeyD",
+        0x03 => "KeyF",
+        0x04 => "KeyH",
+        0x05 => "KeyG",
+        0x06 => "KeyZ",
+        0x07 => "KeyX",
+        0x08 => "KeyC",
+        0x09 => "KeyV",
+        0x0B => "KeyB",
+        0x0C => "KeyQ",
+        0x0D => "KeyW",
+        0x0E => "KeyE",
+        0x0F => "KeyR",
+        0x10 => "KeyY",
+        0x11 => "KeyT",
+        0x12 => "Digit1",
+        0x13 => "Digit2",
+        0x14 => "Digit3",
+        0x15 => "Digit4",
+        0x16 => "Digit6",
+        0x17 => "Digit5",
+        0x18 => "Equal",
+        0x19 => "Digit9",
+        0x1A => "Digit7",
+        0x1B => "Minus",
+        0x1C => "Digit8",
+        0x1D => "Digit0",
+        0x1E => "BracketRight",
+        0x1F => "KeyO",
+        0x20 => "KeyU",
+        0x21 => "BracketLeft",
+        0x22 => "KeyI",
+        0x23 => "KeyP",
+        0x24 => "Enter",
+        0x25 => "KeyL",
+        0x26 => "KeyJ",
+        0x27 => "Quote",
+        0x28 => "KeyK",
+        0x29 => "Semicolon",
+        0x2A => "Backslash",
+        0x2B => "Comma",
+        0x2C => "Slash",
+        0x2D => "KeyN",
+        0x2E => "KeyM",
+        0x2F => "Period",
+        0x30 => "Tab",
+        0x31 => "Space",
+        0x32 => "Backquote",
+        0x33 => "Backspace",
+        0x34 => "Enter",
+        0x35 => "Escape",
+        0x36 => "MetaRight",
+        0x37 => "MetaLeft",
+        0x38 => "ShiftLeft",
+        0x39 => "CapsLock",
+        0x3A => "AltLeft",
+        0x3B => "ControlLeft",
+        0x3C => "ShiftRight",
+        0x3D => "AltRight",
         0x3E => "ControlRight",
-        0x41 => "NumpadDecimal", 0x43 => "NumpadMultiply", 0x45 => "NumpadAdd", 0x47 => "NumLock",
-        0x4B => "NumpadDivide", 0x4C => "NumpadEnter", 0x4E => "NumpadSubtract",
-        0x52 => "Numpad0", 0x53 => "Numpad1", 0x54 => "Numpad2", 0x55 => "Numpad3",
-        0x56 => "Numpad4", 0x57 => "Numpad5", 0x58 => "Numpad6", 0x59 => "Numpad7",
-        0x5B => "Numpad8", 0x5C => "Numpad9",
-        0x60 => "F5", 0x61 => "F6", 0x62 => "F7", 0x63 => "F3", 0x64 => "F8", 0x65 => "F9",
-        0x67 => "F11", 0x69 => "F13", 0x6A => "F16", 0x6B => "F14", 0x6D => "F10",
-        0x6E => "ContextMenu", 0x6F => "F12", 0x71 => "F15", 0x76 => "F4", 0x78 => "F2",
+        0x41 => "NumpadDecimal",
+        0x43 => "NumpadMultiply",
+        0x45 => "NumpadAdd",
+        0x47 => "NumLock",
+        0x4B => "NumpadDivide",
+        0x4C => "NumpadEnter",
+        0x4E => "NumpadSubtract",
+        0x52 => "Numpad0",
+        0x53 => "Numpad1",
+        0x54 => "Numpad2",
+        0x55 => "Numpad3",
+        0x56 => "Numpad4",
+        0x57 => "Numpad5",
+        0x58 => "Numpad6",
+        0x59 => "Numpad7",
+        0x5B => "Numpad8",
+        0x5C => "Numpad9",
+        0x60 => "F5",
+        0x61 => "F6",
+        0x62 => "F7",
+        0x63 => "F3",
+        0x64 => "F8",
+        0x65 => "F9",
+        0x67 => "F11",
+        0x69 => "F13",
+        0x6A => "F16",
+        0x6B => "F14",
+        0x6D => "F10",
+        0x6E => "ContextMenu",
+        0x6F => "F12",
+        0x71 => "F15",
+        0x76 => "F4",
+        0x78 => "F2",
         0x7A => "F1",
-        0x73 => "Home", 0x74 => "PageUp", 0x75 => "Delete", 0x77 => "End", 0x79 => "PageDown",
-        0x7B => "ArrowLeft", 0x7C => "ArrowRight", 0x7D => "ArrowDown", 0x7E => "ArrowUp",
+        0x73 => "Home",
+        0x74 => "PageUp",
+        0x75 => "Delete",
+        0x77 => "End",
+        0x79 => "PageDown",
+        0x7B => "ArrowLeft",
+        0x7C => "ArrowRight",
+        0x7D => "ArrowDown",
+        0x7E => "ArrowUp",
         _ => return None,
     })
 }
@@ -204,8 +285,12 @@ unsafe extern "C" fn tap_callback(
                 }
             }
         }
-        ffi::LEFT_MOUSE_DOWN | ffi::LEFT_MOUSE_UP | ffi::RIGHT_MOUSE_DOWN
-        | ffi::RIGHT_MOUSE_UP | ffi::OTHER_MOUSE_DOWN | ffi::OTHER_MOUSE_UP => {
+        ffi::LEFT_MOUSE_DOWN
+        | ffi::LEFT_MOUSE_UP
+        | ffi::RIGHT_MOUSE_DOWN
+        | ffi::RIGHT_MOUSE_UP
+        | ffi::OTHER_MOUSE_DOWN
+        | ffi::OTHER_MOUSE_UP => {
             let number = ffi::CGEventGetIntegerValueField(event, ffi::MOUSE_BUTTON_NUMBER);
             if let Some(key) = mouse_button(number) {
                 let pressed = matches!(
@@ -263,7 +348,11 @@ fn run_tap(tx: std::sync::mpsc::Sender<Msg>) {
                 continue;
             }
             *std::ptr::addr_of_mut!(TAP) = tap;
-            ffi::CFRunLoopAddSource(ffi::CFRunLoopGetCurrent(), source, ffi::kCFRunLoopCommonModes);
+            ffi::CFRunLoopAddSource(
+                ffi::CFRunLoopGetCurrent(),
+                source,
+                ffi::kCFRunLoopCommonModes,
+            );
             ffi::CGEventTapEnable(tap, true);
             ffi::CFRunLoopRun();
             // The tap was invalidated; install a new one.
@@ -286,7 +375,12 @@ fn bundle_path() -> Option<PathBuf> {
 
 /// Another Clickity process already running (by bundle executable name)?
 fn another_instance_running() -> bool {
-    let Some(out) = std::process::Command::new("/usr/bin/pgrep").arg("-x").arg("Clickity").output().ok() else {
+    let Some(out) = std::process::Command::new("/usr/bin/pgrep")
+        .arg("-x")
+        .arg("Clickity")
+        .output()
+        .ok()
+    else {
         return false;
     };
     out.status.success()
@@ -298,7 +392,8 @@ fn another_instance_running() -> bool {
 
 pub fn run() {
     let mut args = std::env::args_os().skip(1);
-    let (mut path, mut demo, mut check, mut mouse_path) = (None::<PathBuf>, false, false, None::<PathBuf>);
+    let (mut path, mut demo, mut check, mut mouse_path) =
+        (None::<PathBuf>, false, false, None::<PathBuf>);
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--mouse") => mouse_path = args.next().map(PathBuf::from),
@@ -379,7 +474,10 @@ pub fn run() {
     // of starting a duplicate event tap.
     if let Some(bundle) = bundle_path() {
         if another_instance_running() {
-            let _ = std::process::Command::new("/usr/bin/open").arg("-a").arg(&bundle).status();
+            let _ = std::process::Command::new("/usr/bin/open")
+                .arg("-a")
+                .arg(&bundle)
+                .status();
             return;
         }
     }

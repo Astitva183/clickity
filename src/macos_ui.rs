@@ -15,13 +15,17 @@ use objc2::runtime::{AnyObject, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSAlert, NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBox, NSBoxType, NSButton,
-    NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontWeight, NSFontWeightBlack,
-    NSFontWeightMedium, NSFontWeightRegular, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSOpenPanel,
-    NSScreen, NSStatusBar, NSSlider, NSSwitch, NSTextAlignment, NSTextField, NSTitlePosition,
-    NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask, NSWorkspace,
+    NSApplicationActivationPolicy, NSApplicationDelegate, NSBackingStoreType, NSBox, NSBoxType,
+    NSButton, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSFont, NSFontWeight,
+    NSFontWeightBlack, NSFontWeightMedium, NSFontWeightRegular, NSImage, NSMenu, NSMenuDelegate,
+    NSMenuItem, NSOpenPanel, NSScreen, NSSlider, NSStatusBar, NSSwitch, NSTextAlignment,
+    NSTextField, NSTitlePosition, NSVariableStatusItemLength, NSView, NSWindow, NSWindowStyleMask,
+    NSWorkspace,
 };
-use objc2_foundation::{NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer, NSURL};
+use objc2_foundation::{
+    NSDictionary, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSTimer,
+    NSURL,
+};
 
 use crate::audio::{Msg, VOLUME};
 use crate::{pack, persist};
@@ -58,7 +62,11 @@ static SCALE: AtomicU64 = AtomicU64::new(0);
 
 fn scale() -> f64 {
     let bits = SCALE.load(Ordering::Relaxed);
-    if bits == 0 { 1.0 } else { f64::from_bits(bits) }
+    if bits == 0 {
+        1.0
+    } else {
+        f64::from_bits(bits)
+    }
 }
 
 fn set_scale(value: f64) {
@@ -72,7 +80,10 @@ fn s(value: f64) -> f64 {
 /// A rectangle in the top-left origin of the Windows layout, converted to
 /// AppKit's bottom-left coordinates.
 fn frame(x: f64, top: f64, width: f64, height: f64) -> NSRect {
-    NSRect::new(NSPoint::new(s(x), s(WIN_H - top - height)), NSSize::new(s(width), s(height)))
+    NSRect::new(
+        NSPoint::new(s(x), s(WIN_H - top - height)),
+        NSSize::new(s(width), s(height)),
+    )
 }
 
 fn area(a: [f64; 4]) -> NSRect {
@@ -98,12 +109,22 @@ static UPDATE: OnceLock<Mutex<UpdateState>> = OnceLock::new();
 
 fn update_state() -> &'static Mutex<UpdateState> {
     UPDATE.get_or_init(|| {
-        Mutex::new(UpdateState { state: UPD_IDLE, version: String::new(), url: String::new(), last_check: 0, auto: true, checking: false })
+        Mutex::new(UpdateState {
+            state: UPD_IDLE,
+            version: String::new(),
+            url: String::new(),
+            last_check: 0,
+            auto: true,
+            checking: false,
+        })
     })
 }
 
 fn now_unix() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// "just now", "5 minutes ago", "7 hours ago", "3 days ago" (as on Windows).
@@ -113,13 +134,25 @@ fn checked_ago(last: u64, now: u64) -> String {
         "just now".into()
     } else if ago < 3600 {
         let m = ago / 60;
-        if m == 1 { "1 minute ago".into() } else { format!("{m} minutes ago") }
+        if m == 1 {
+            "1 minute ago".into()
+        } else {
+            format!("{m} minutes ago")
+        }
     } else if ago < 86_400 {
         let h = ago / 3600;
-        if h == 1 { "1 hour ago".into() } else { format!("{h} hours ago") }
+        if h == 1 {
+            "1 hour ago".into()
+        } else {
+            format!("{h} hours ago")
+        }
     } else {
         let d = ago / 86_400;
-        if d == 1 { "1 day ago".into() } else { format!("{d} days ago") }
+        if d == 1 {
+            "1 day ago".into()
+        } else {
+            format!("{d} days ago")
+        }
     }
 }
 
@@ -130,12 +163,21 @@ fn update_hint() -> String {
         UPD_AVAILABLE => format!("Clickity {} is available.", s.version),
         UPD_FAILED => "Couldn't check for updates.".into(),
         _ if s.last_check == 0 => "Not checked yet.".into(),
-        _ => format!("Up to date. Checked {}.", checked_ago(s.last_check, now_unix())),
+        _ => format!(
+            "Up to date. Checked {}.",
+            checked_ago(s.last_check, now_unix())
+        ),
     }
 }
 
 fn is_newer(remote: &str, local: &str) -> bool {
-    let num = |s: &str| s.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u64>().unwrap_or(0);
+    let num = |s: &str| {
+        s.chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect::<String>()
+            .parse::<u64>()
+            .unwrap_or(0)
+    };
     let mut remote = remote.split('.').map(num);
     let mut local = local.split('.').map(num);
     loop {
@@ -151,7 +193,14 @@ fn is_newer(remote: &str, local: &str) -> bool {
 /// One GET of the latest-release JSON, via the curl every Mac ships.
 fn fetch_latest() -> Option<(String, String)> {
     let out = std::process::Command::new("curl")
-        .args(["-fsSL", "--max-time", "10", "-H", "Accept: application/vnd.github+json", RELEASES_API])
+        .args([
+            "-fsSL",
+            "--max-time",
+            "10",
+            "-H",
+            "Accept: application/vnd.github+json",
+            RELEASES_API,
+        ])
         .output()
         .ok()?;
     if !out.status.success() {
@@ -160,14 +209,22 @@ fn fetch_latest() -> Option<(String, String)> {
     let value: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
     let tag = value.get("tag_name")?.as_str()?;
     // Prefer the direct .dmg asset so "Download" grabs the installer itself.
-    let asset = value.get("assets").and_then(|a| a.as_array()).and_then(|assets| {
-        assets.iter().find(|a| a.get("name").and_then(|n| n.as_str()) == Some("Clickity-macos-universal.dmg"))
-    });
+    let asset = value
+        .get("assets")
+        .and_then(|a| a.as_array())
+        .and_then(|assets| {
+            assets.iter().find(|a| {
+                a.get("name").and_then(|n| n.as_str()) == Some("Clickity-macos-universal.dmg")
+            })
+        });
     let url = asset
         .and_then(|a| a.get("browser_download_url"))
         .and_then(|u| u.as_str())
         .or_else(|| value.get("html_url")?.as_str())?;
-    Some((tag.strip_prefix('v').unwrap_or(tag).to_string(), url.to_string()))
+    Some((
+        tag.strip_prefix('v').unwrap_or(tag).to_string(),
+        url.to_string(),
+    ))
 }
 
 fn run_one_check() {
@@ -209,7 +266,12 @@ fn spawn_update_check() {
 // ---- Start with macOS (a per-user LaunchAgent, the macOS Run-key) ----
 
 fn launch_agent_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library").join("LaunchAgents").join(LAUNCH_AGENT))
+    std::env::var_os("HOME").map(|h| {
+        PathBuf::from(h)
+            .join("Library")
+            .join("LaunchAgents")
+            .join(LAUNCH_AGENT)
+    })
 }
 
 fn launch_agent_on() -> bool {
@@ -217,7 +279,9 @@ fn launch_agent_on() -> bool {
 }
 
 fn xml_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// What launchd should run: the .app through `open` when inside one
@@ -235,7 +299,11 @@ fn launch_agent_args(keyboard_pack: Option<&Path>) -> Vec<String> {
         cur = p.parent();
     }
     if let Some(app) = bundle {
-        return vec!["/usr/bin/open".into(), "-a".into(), app.display().to_string()];
+        return vec![
+            "/usr/bin/open".into(),
+            "-a".into(),
+            app.display().to_string(),
+        ];
     }
     let mut args = vec![exe.display().to_string()];
     if let Some(p) = keyboard_pack {
@@ -245,9 +313,15 @@ fn launch_agent_args(keyboard_pack: Option<&Path>) -> Vec<String> {
 }
 
 fn set_launch_agent(on: bool, keyboard_pack: Option<&Path>) {
-    let Some(plist) = launch_agent_path() else { return };
+    let Some(plist) = launch_agent_path() else {
+        return;
+    };
     if on {
-        let args: String = launch_agent_args(keyboard_pack).iter().map(|a| format!("\t\t<string>{}</string>", xml_escape(a))).collect::<Vec<_>>().join("\n");
+        let args: String = launch_agent_args(keyboard_pack)
+            .iter()
+            .map(|a| format!("\t\t<string>{}</string>", xml_escape(a)))
+            .collect::<Vec<_>>()
+            .join("\n");
         let body = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>Label</key><string>tech.clickity.keyboard-sounds</string>\n\t<key>ProgramArguments</key>\n\t<array>\n{args}\n\t</array>\n\t<key>RunAtLoad</key><true/>\n</dict>\n</plist>\n"
         );
@@ -257,9 +331,17 @@ fn set_launch_agent(on: bool, keyboard_pack: Option<&Path>) {
         if std::fs::write(&plist, body).is_err() {
             return;
         }
-        let _ = std::process::Command::new("/bin/launchctl").arg("load").arg("-w").arg(&plist).status();
+        let _ = std::process::Command::new("/bin/launchctl")
+            .arg("load")
+            .arg("-w")
+            .arg(&plist)
+            .status();
     } else {
-        let _ = std::process::Command::new("/bin/launchctl").arg("unload").arg("-w").arg(&plist).status();
+        let _ = std::process::Command::new("/bin/launchctl")
+            .arg("unload")
+            .arg("-w")
+            .arg(&plist)
+            .status();
         let _ = std::fs::remove_file(&plist);
     }
 }
@@ -309,12 +391,19 @@ fn set_text(field: &RefCell<Option<Retained<NSTextField>>>, text: &str) {
 
 fn set_switch(field: &RefCell<Option<Retained<NSSwitch>>>, on: bool) {
     if let Some(control) = field.borrow().as_ref() {
-        control.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+        control.setState(if on {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
     }
 }
 
 fn switch_on(field: &RefCell<Option<Retained<NSSwitch>>>) -> bool {
-    field.borrow().as_ref().is_some_and(|control| control.state() == NSControlStateValueOn)
+    field
+        .borrow()
+        .as_ref()
+        .is_some_and(|control| control.state() == NSControlStateValueOn)
 }
 
 define_class!(
@@ -468,13 +557,18 @@ impl Target {
         let panel = NSOpenPanel::openPanel(self.mtm());
         panel.setCanChooseDirectories(false);
         panel.setCanChooseFiles(true);
-        panel.setMessage(Some(&NSString::from_str("Choose a Mechvibes sound pack (.zip). Do not unzip it.")));
+        panel.setMessage(Some(&NSString::from_str(
+            "Choose a Mechvibes sound pack (.zip). Do not unzip it.",
+        )));
         if panel.runModal() != 1 {
             return;
         }
-        let Some(url) = panel.URLs().firstObject() else { return };
+        let Some(url) = panel.URLs().firstObject() else {
+            return;
+        };
         let Some(path_str) = url.path() else { return };
-        let path = autoreleasepool(|pool| PathBuf::from(unsafe { path_str.to_str(pool) }.to_string()));
+        let path =
+            autoreleasepool(|pool| PathBuf::from(unsafe { path_str.to_str(pool) }.to_string()));
         match pack::load(&path) {
             Ok(p) => {
                 let name = p.name.clone();
@@ -493,8 +587,13 @@ impl Target {
             }
             Err(e) => {
                 let alert = NSAlert::new(self.mtm());
-                alert.setMessageText(&NSString::from_str("Clickity could not load that sound pack"));
-                alert.setInformativeText(&NSString::from_str(&format!("Could not load {}\n\n{e}", path.display())));
+                alert.setMessageText(&NSString::from_str(
+                    "Clickity could not load that sound pack",
+                ));
+                alert.setInformativeText(&NSString::from_str(&format!(
+                    "Could not load {}\n\n{e}",
+                    path.display()
+                )));
                 let _ = alert.runModal();
             }
         }
@@ -502,12 +601,37 @@ impl Target {
 
     fn refresh_labels(&self) {
         let iv = self.ivars();
-        let kb_hint = pack_hint(&iv.keyboard.borrow(), &iv.keyboard_error.borrow(), "No keyboard pack loaded.");
+        let kb_hint = pack_hint(
+            &iv.keyboard.borrow(),
+            &iv.keyboard_error.borrow(),
+            "No keyboard pack loaded.",
+        );
         set_text(&iv.keyboard_name, &kb_hint);
-        set_text(&iv.keyboard_path, &iv.keyboard.borrow().as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default());
+        set_text(
+            &iv.keyboard_path,
+            &iv.keyboard
+                .borrow()
+                .as_ref()
+                .map(|(p, _)| p.display().to_string())
+                .unwrap_or_default(),
+        );
         let none = "No mouse pack loaded.".to_string();
-        set_text(&iv.mouse_name, &iv.mouse.borrow().as_ref().map(|(_, n)| n.clone()).unwrap_or(none));
-        set_text(&iv.mouse_path, &iv.mouse.borrow().as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default());
+        set_text(
+            &iv.mouse_name,
+            &iv.mouse
+                .borrow()
+                .as_ref()
+                .map(|(_, n)| n.clone())
+                .unwrap_or(none),
+        );
+        set_text(
+            &iv.mouse_path,
+            &iv.mouse
+                .borrow()
+                .as_ref()
+                .map(|(p, _)| p.display().to_string())
+                .unwrap_or_default(),
+        );
         set_switch(&iv.mute_box, MUTED.load(Ordering::Relaxed));
         set_switch(&iv.startup_box, launch_agent_on());
         set_switch(&iv.auto_box, update_state().lock().unwrap().auto);
@@ -571,16 +695,30 @@ impl Target {
     }
 }
 
-fn menu_item(mtm: MainThreadMarker, target: &Target, title: &str, action: Sel) -> Retained<NSMenuItem> {
+fn menu_item(
+    mtm: MainThreadMarker,
+    target: &Target,
+    title: &str,
+    action: Sel,
+) -> Retained<NSMenuItem> {
     let item = unsafe {
-        NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), Some(action), &NSString::from_str(""))
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            mtm.alloc(),
+            &NSString::from_str(title),
+            Some(action),
+            &NSString::from_str(""),
+        )
     };
     unsafe { item.setTarget(Some(target)) };
     item
 }
 
 fn set_item_checked(item: &NSMenuItem, on: bool) {
-    item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+    item.setState(if on {
+        NSControlStateValueOn
+    } else {
+        NSControlStateValueOff
+    });
 }
 
 /// Rebuilt every time the menu-bar menu opens, so it shows current state —
@@ -588,9 +726,24 @@ fn set_item_checked(item: &NSMenuItem, on: bool) {
 fn fill_menu(target: &Target, menu: &NSMenu) {
     let mtm = target.mtm();
     menu.removeAllItems();
-    menu.addItem(&menu_item(mtm, target, "Open Clickity", sel!(openClickity:)));
-    menu.addItem(&menu_item(mtm, target, "Open keyboard pack (.zip)...", sel!(chooseKeyboard:)));
-    menu.addItem(&menu_item(mtm, target, "Open mouse pack (.zip)...", sel!(chooseMouse:)));
+    menu.addItem(&menu_item(
+        mtm,
+        target,
+        "Open Clickity",
+        sel!(openClickity:),
+    ));
+    menu.addItem(&menu_item(
+        mtm,
+        target,
+        "Open keyboard pack (.zip)...",
+        sel!(chooseKeyboard:),
+    ));
+    menu.addItem(&menu_item(
+        mtm,
+        target,
+        "Open mouse pack (.zip)...",
+        sel!(chooseMouse:),
+    ));
     let mute = menu_item(mtm, target, "Mute", sel!(toggleMute:));
     set_item_checked(&mute, MUTED.load(Ordering::Relaxed));
     menu.addItem(&mute);
@@ -612,7 +765,11 @@ fn fill_menu(target: &Target, menu: &NSMenu) {
     let startup = menu_item(mtm, target, "Start with macOS", sel!(toggleStartup:));
     set_item_checked(&startup, launch_agent_on());
     menu.addItem(&startup);
-    let access_title = if accessibility_trusted() { "Accessibility: allowed" } else { "Allow Accessibility…" };
+    let access_title = if accessibility_trusted() {
+        "Accessibility: allowed"
+    } else {
+        "Allow Accessibility…"
+    };
     menu.addItem(&menu_item(mtm, target, access_title, sel!(fixPermission:)));
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     menu.addItem(&menu_item(mtm, target, "Quit Clickity", sel!(quitApp:)));
@@ -635,17 +792,42 @@ fn weight_black() -> NSFontWeight {
 }
 
 fn color(r: u8, g: u8, b: u8) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0, 1.0)
+    NSColor::colorWithSRGBRed_green_blue_alpha(
+        r as f64 / 255.0,
+        g as f64 / 255.0,
+        b as f64 / 255.0,
+        1.0,
+    )
 }
 
-fn paper() -> Retained<NSColor> { color(0x15, 0x15, 0x14) }
-fn ink() -> Retained<NSColor> { color(0xEF, 0xEE, 0xEA) }
-fn subtext() -> Retained<NSColor> { color(0xA3, 0xA2, 0x9D) }
-fn placeholder() -> Retained<NSColor> { color(0x5F, 0x5E, 0x5A) }
-fn hairline() -> Retained<NSColor> { color(0x28, 0x28, 0x26) }
-fn warning() -> Retained<NSColor> { color(0xE5, 0x48, 0x4D) }
+fn paper() -> Retained<NSColor> {
+    color(0x15, 0x15, 0x14)
+}
+fn ink() -> Retained<NSColor> {
+    color(0xEF, 0xEE, 0xEA)
+}
+fn subtext() -> Retained<NSColor> {
+    color(0xA3, 0xA2, 0x9D)
+}
+fn placeholder() -> Retained<NSColor> {
+    color(0x5F, 0x5E, 0x5A)
+}
+fn hairline() -> Retained<NSColor> {
+    color(0x28, 0x28, 0x26)
+}
+fn warning() -> Retained<NSColor> {
+    color(0xE5, 0x48, 0x4D)
+}
 
-fn label(parent: &NSView, text: &str, a: [f64; 4], size: f64, weight: NSFontWeight, tint: &NSColor, mtm: MainThreadMarker) -> Retained<NSTextField> {
+fn label(
+    parent: &NSView,
+    text: &str,
+    a: [f64; 4],
+    size: f64,
+    weight: NSFontWeight,
+    tint: &NSColor,
+    mtm: MainThreadMarker,
+) -> Retained<NSTextField> {
     let field = NSTextField::labelWithString(&NSString::from_str(text), mtm);
     field.setFrame(area(a));
     field.setFont(Some(&font(size, weight)));
@@ -654,14 +836,34 @@ fn label(parent: &NSView, text: &str, a: [f64; 4], size: f64, weight: NSFontWeig
     field
 }
 
-fn button(parent: &NSView, target: &Target, title: &str, action: Sel, a: [f64; 4], mtm: MainThreadMarker) -> Retained<NSButton> {
-    let button = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(title), Some(target), Some(action), mtm) };
+fn button(
+    parent: &NSView,
+    target: &Target,
+    title: &str,
+    action: Sel,
+    a: [f64; 4],
+    mtm: MainThreadMarker,
+) -> Retained<NSButton> {
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(title),
+            Some(target),
+            Some(action),
+            mtm,
+        )
+    };
     button.setFrame(area(a));
     parent.addSubview(&button);
     button
 }
 
-fn toggle_switch(parent: &NSView, target: &Target, action: Sel, a: [f64; 4], mtm: MainThreadMarker) -> Retained<NSSwitch> {
+fn toggle_switch(
+    parent: &NSView,
+    target: &Target,
+    action: Sel,
+    a: [f64; 4],
+    mtm: MainThreadMarker,
+) -> Retained<NSSwitch> {
     let control = NSSwitch::initWithFrame(mtm.alloc(), area(a));
     unsafe {
         control.setTarget(Some(target));
@@ -705,7 +907,15 @@ fn place_row<F>(
         if *y > HEADER + 12.0 {
             *y += 32.0;
         }
-        label(parent, section, [MAIN, *y + 4.0, CONTENT - 8.0, *y + 34.0], 12.0, weight_regular(), &placeholder(), mtm);
+        label(
+            parent,
+            section,
+            [MAIN, *y + 4.0, CONTENT - 8.0, *y + 34.0],
+            12.0,
+            weight_regular(),
+            &placeholder(),
+            mtm,
+        );
     }
     let top = *y;
     *y += height;
@@ -721,12 +931,36 @@ fn place_row<F>(
     } else {
         mid - 22.0
     };
-    label(parent, title, [CONTENT, label_top, text_right, label_top + 20.0], 15.0, weight_medium(), &ink(), mtm);
+    label(
+        parent,
+        title,
+        [CONTENT, label_top, text_right, label_top + 20.0],
+        15.0,
+        weight_medium(),
+        &ink(),
+        mtm,
+    );
     if !hint.is_empty() {
-        label(parent, hint, [CONTENT, label_top + 20.0, text_right, label_top + 38.0], 13.0, weight_regular(), &subtext(), mtm);
+        label(
+            parent,
+            hint,
+            [CONTENT, label_top + 20.0, text_right, label_top + 38.0],
+            13.0,
+            weight_regular(),
+            &subtext(),
+            mtm,
+        );
     }
     if !subhint.is_empty() {
-        label(parent, subhint, [CONTENT, bottom - 24.0, RIGHT, bottom - 4.0], 13.0, weight_regular(), &subtext(), mtm);
+        label(
+            parent,
+            subhint,
+            [CONTENT, bottom - 24.0, RIGHT, bottom - 4.0],
+            13.0,
+            weight_regular(),
+            &subtext(),
+            mtm,
+        );
     }
     control(parent, mid);
 }
@@ -746,12 +980,29 @@ fn permission_hint() -> &'static str {
 }
 
 fn permission_tint() -> Retained<NSColor> {
-    if accessibility_trusted() { subtext() } else { warning() }
+    if accessibility_trusted() {
+        subtext()
+    } else {
+        warning()
+    }
 }
 
-fn nav_button(parent: &NSView, target: &Target, name: &str, index: usize, mtm: MainThreadMarker) -> Retained<NSButton> {
+fn nav_button(
+    parent: &NSView,
+    target: &Target,
+    name: &str,
+    index: usize,
+    mtm: MainThreadMarker,
+) -> Retained<NSButton> {
     let title = format!("–  {name}");
-    let button = unsafe { NSButton::buttonWithTitle_target_action(&NSString::from_str(&title), Some(target), Some(sel!(switchPage:)), mtm) };
+    let button = unsafe {
+        NSButton::buttonWithTitle_target_action(
+            &NSString::from_str(&title),
+            Some(target),
+            Some(sel!(switchPage:)),
+            mtm,
+        )
+    };
     let top = NAV_TOP + index as f64 * 36.0;
     button.setFrame(frame(16.0, top, SIDEBAR - 24.0, 32.0));
     button.setBordered(false);
@@ -781,10 +1032,29 @@ fn build_general_page(target: &Target, parent: &NSView, mtm: MainThreadMarker) {
     let iv = target.ivars();
     let mut y = HEADER + 12.0;
 
-    let kb_hint = pack_hint(&iv.keyboard.borrow(), &iv.keyboard_error.borrow(), "No keyboard pack loaded.");
-    let kb_path = iv.keyboard.borrow().as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default();
-    let mp_hint = iv.mouse.borrow().as_ref().map(|(_, n)| n.clone()).unwrap_or_else(|| "No mouse pack loaded.".into());
-    let mp_path = iv.mouse.borrow().as_ref().map(|(p, _)| p.display().to_string()).unwrap_or_default();
+    let kb_hint = pack_hint(
+        &iv.keyboard.borrow(),
+        &iv.keyboard_error.borrow(),
+        "No keyboard pack loaded.",
+    );
+    let kb_path = iv
+        .keyboard
+        .borrow()
+        .as_ref()
+        .map(|(p, _)| p.display().to_string())
+        .unwrap_or_default();
+    let mp_hint = iv
+        .mouse
+        .borrow()
+        .as_ref()
+        .map(|(_, n)| n.clone())
+        .unwrap_or_else(|| "No mouse pack loaded.".into());
+    let mp_path = iv
+        .mouse
+        .borrow()
+        .as_ref()
+        .map(|(p, _)| p.display().to_string())
+        .unwrap_or_default();
     let update_hint_text = update_hint();
     let update_title = {
         let state = update_state().lock().unwrap().state;
@@ -795,60 +1065,256 @@ fn build_general_page(target: &Target, parent: &NSView, mtm: MainThreadMarker) {
         }
     };
 
-    place_row(parent, mtm, &mut y, Some("sound"), false, 96.0, "Keyboard pack", &kb_hint, &kb_path, RIGHT - 124.0, |p, mid| {
-        button(p, target, "Choose ZIP", sel!(chooseKeyboard:), [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0], mtm);
-    });
-    place_row(parent, mtm, &mut y, None, true, 96.0, "Mouse pack", &mp_hint, &mp_path, RIGHT - 124.0, |p, mid| {
-        button(p, target, "Choose ZIP", sel!(chooseMouse:), [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0], mtm);
-    });
-    place_row(parent, mtm, &mut y, None, true, 72.0, "Volume", "How loud key presses play.", "", RIGHT - 260.0, |p, mid| {
-        let slider = NSSlider::initWithFrame(mtm.alloc(), area([RIGHT - 240.0, mid - 12.0, RIGHT - 52.0, mid + 12.0]));
-        slider.setMinValue(0.0);
-        slider.setMaxValue(200.0);
-        slider.setContinuous(true);
-        unsafe {
-            slider.setTarget(Some(target));
-            slider.setAction(Some(sel!(volumeChanged:)));
-        }
-        p.addSubview(&slider);
-        *iv.slider.borrow_mut() = Some(slider);
-        *iv.volume_value.borrow_mut() = Some(label(p, &VOLUME.load(Ordering::Relaxed).to_string(), [RIGHT - 44.0, mid - 10.0, RIGHT, mid + 10.0], 13.0, weight_regular(), &subtext(), mtm));
-    });
-    place_row(parent, mtm, &mut y, Some("playback"), false, 72.0, "Mute", "Silence key sounds without unloading the pack.", "", RIGHT - 60.0, |p, mid| {
-        *iv.mute_box.borrow_mut() = Some(toggle_switch(p, target, sel!(toggleMute:), [RIGHT - 44.0, mid - 11.0, RIGHT, mid + 11.0], mtm));
-    });
-    place_row(parent, mtm, &mut y, Some("startup"), false, 72.0, "Start with macOS", "Open Clickity when you sign in.", "", RIGHT - 60.0, |p, mid| {
-        *iv.startup_box.borrow_mut() = Some(toggle_switch(p, target, sel!(toggleStartup:), [RIGHT - 44.0, mid - 11.0, RIGHT, mid + 11.0], mtm));
-    });
-    place_row(parent, mtm, &mut y, Some("updates"), false, 72.0, "Check automatically", "Daily, except on metered connections.", "", RIGHT - 60.0, |p, mid| {
-        *iv.auto_box.borrow_mut() = Some(toggle_switch(p, target, sel!(toggleAutoUpdate:), [RIGHT - 44.0, mid - 11.0, RIGHT, mid + 11.0], mtm));
-    });
-    place_row(parent, mtm, &mut y, None, true, 72.0, "Update status", &update_hint_text, "", RIGHT - 124.0, |p, mid| {
-        *iv.update_button.borrow_mut() = Some(button(p, target, update_title, sel!(checkUpdate:), [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0], mtm));
-    });
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        Some("sound"),
+        false,
+        96.0,
+        "Keyboard pack",
+        &kb_hint,
+        &kb_path,
+        RIGHT - 124.0,
+        |p, mid| {
+            button(
+                p,
+                target,
+                "Choose ZIP",
+                sel!(chooseKeyboard:),
+                [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0],
+                mtm,
+            );
+        },
+    );
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        None,
+        true,
+        96.0,
+        "Mouse pack",
+        &mp_hint,
+        &mp_path,
+        RIGHT - 124.0,
+        |p, mid| {
+            button(
+                p,
+                target,
+                "Choose ZIP",
+                sel!(chooseMouse:),
+                [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0],
+                mtm,
+            );
+        },
+    );
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        None,
+        true,
+        72.0,
+        "Volume",
+        "How loud key presses play.",
+        "",
+        RIGHT - 260.0,
+        |p, mid| {
+            let slider = NSSlider::initWithFrame(
+                mtm.alloc(),
+                area([RIGHT - 240.0, mid - 12.0, RIGHT - 52.0, mid + 12.0]),
+            );
+            slider.setMinValue(0.0);
+            slider.setMaxValue(200.0);
+            slider.setContinuous(true);
+            unsafe {
+                slider.setTarget(Some(target));
+                slider.setAction(Some(sel!(volumeChanged:)));
+            }
+            p.addSubview(&slider);
+            *iv.slider.borrow_mut() = Some(slider);
+            *iv.volume_value.borrow_mut() = Some(label(
+                p,
+                &VOLUME.load(Ordering::Relaxed).to_string(),
+                [RIGHT - 44.0, mid - 10.0, RIGHT, mid + 10.0],
+                13.0,
+                weight_regular(),
+                &subtext(),
+                mtm,
+            ));
+        },
+    );
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        Some("playback"),
+        false,
+        72.0,
+        "Mute",
+        "Silence key sounds without unloading the pack.",
+        "",
+        RIGHT - 60.0,
+        |p, mid| {
+            *iv.mute_box.borrow_mut() = Some(toggle_switch(
+                p,
+                target,
+                sel!(toggleMute:),
+                [RIGHT - 44.0, mid - 11.0, RIGHT, mid + 11.0],
+                mtm,
+            ));
+        },
+    );
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        Some("startup"),
+        false,
+        72.0,
+        "Start with macOS",
+        "Open Clickity when you sign in.",
+        "",
+        RIGHT - 60.0,
+        |p, mid| {
+            *iv.startup_box.borrow_mut() = Some(toggle_switch(
+                p,
+                target,
+                sel!(toggleStartup:),
+                [RIGHT - 44.0, mid - 11.0, RIGHT, mid + 11.0],
+                mtm,
+            ));
+        },
+    );
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        Some("updates"),
+        false,
+        72.0,
+        "Check automatically",
+        "Daily, except on metered connections.",
+        "",
+        RIGHT - 60.0,
+        |p, mid| {
+            *iv.auto_box.borrow_mut() = Some(toggle_switch(
+                p,
+                target,
+                sel!(toggleAutoUpdate:),
+                [RIGHT - 44.0, mid - 11.0, RIGHT, mid + 11.0],
+                mtm,
+            ));
+        },
+    );
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        None,
+        true,
+        72.0,
+        "Update status",
+        &update_hint_text,
+        "",
+        RIGHT - 124.0,
+        |p, mid| {
+            *iv.update_button.borrow_mut() = Some(button(
+                p,
+                target,
+                update_title,
+                sel!(checkUpdate:),
+                [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0],
+                mtm,
+            ));
+        },
+    );
 }
 
 fn build_about_page(target: &Target, parent: &NSView, mtm: MainThreadMarker) {
     let iv = target.ivars();
     let mut y = HEADER + 12.0;
 
-    place_row(parent, mtm, &mut y, Some("app"), false, 72.0, "Clickity", "Mechanical Keyboard sounds from any sound packs.", "", RIGHT - 124.0, |p, mid| {
-        let version = label(p, VERSION, [RIGHT - 120.0, mid - 10.0, RIGHT, mid + 10.0], 13.0, weight_regular(), &subtext(), mtm);
-        version.setAlignment(NSTextAlignment::Right);
-    });
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        Some("app"),
+        false,
+        72.0,
+        "Clickity",
+        "Mechanical Keyboard sounds from any sound packs.",
+        "",
+        RIGHT - 124.0,
+        |p, mid| {
+            let version = label(
+                p,
+                VERSION,
+                [RIGHT - 120.0, mid - 10.0, RIGHT, mid + 10.0],
+                13.0,
+                weight_regular(),
+                &subtext(),
+                mtm,
+            );
+            version.setAlignment(NSTextAlignment::Right);
+        },
+    );
 
     let top = y;
     let height = 72.0;
     y += height;
     let mid = top + height / 2.0;
     line(parent, [CONTENT, top, RIGHT, top + 1.0], mtm);
-    label(parent, "Accessibility", [CONTENT, mid - 22.0, RIGHT - 90.0, mid - 2.0], 15.0, weight_medium(), &ink(), mtm);
-    *iv.permission_text.borrow_mut() = Some(label(parent, permission_hint(), [CONTENT, mid + 2.0, RIGHT - 90.0, mid + 20.0], 13.0, weight_regular(), &permission_tint(), mtm));
-    button(parent, target, "Fix", sel!(fixPermission:), [RIGHT - 56.0, mid - 14.0, RIGHT, mid + 14.0], mtm);
+    label(
+        parent,
+        "Accessibility",
+        [CONTENT, mid - 22.0, RIGHT - 90.0, mid - 2.0],
+        15.0,
+        weight_medium(),
+        &ink(),
+        mtm,
+    );
+    *iv.permission_text.borrow_mut() = Some(label(
+        parent,
+        permission_hint(),
+        [CONTENT, mid + 2.0, RIGHT - 90.0, mid + 20.0],
+        13.0,
+        weight_regular(),
+        &permission_tint(),
+        mtm,
+    ));
+    button(
+        parent,
+        target,
+        "Fix",
+        sel!(fixPermission:),
+        [RIGHT - 56.0, mid - 14.0, RIGHT, mid + 14.0],
+        mtm,
+    );
 
-    place_row(parent, mtm, &mut y, Some("maker"), false, 72.0, "STIKI", "Sticky notes that stay at the edge of your screen.", "", RIGHT - 124.0, |p, mid| {
-        button(p, target, "Open", sel!(openStiki:), [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0], mtm);
-    });
+    place_row(
+        parent,
+        mtm,
+        &mut y,
+        Some("maker"),
+        false,
+        72.0,
+        "STIKI",
+        "Sticky notes that stay at the edge of your screen.",
+        "",
+        RIGHT - 124.0,
+        |p, mid| {
+            button(
+                p,
+                target,
+                "Open",
+                sel!(openStiki:),
+                [RIGHT - 112.0, mid - 14.0, RIGHT, mid + 14.0],
+                mtm,
+            );
+        },
+    );
 }
 
 /// The Clickity window, laid out like the Windows settings window: a
@@ -870,7 +1336,9 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(s(WIN_W), s(WIN_H))),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable,
+            NSWindowStyleMask::Titled
+                | NSWindowStyleMask::Closable
+                | NSWindowStyleMask::Miniaturizable,
             NSBackingStoreType::Buffered,
             false,
         )
@@ -896,20 +1364,52 @@ fn build_window(target: &Target, mtm: MainThreadMarker) -> Retained<NSWindow> {
     *iv.page_general.borrow_mut() = Some(general.clone());
     *iv.page_about.borrow_mut() = Some(about.clone());
 
-    label(&general, "general.", [MAIN, 30.0, RIGHT, 118.0], 58.0, weight_black(), &ink(), mtm);
+    label(
+        &general,
+        "general.",
+        [MAIN, 30.0, RIGHT, 118.0],
+        58.0,
+        weight_black(),
+        &ink(),
+        mtm,
+    );
     build_general_page(target, &general, mtm);
-    label(&about, "about.", [MAIN, 30.0, RIGHT, 118.0], 58.0, weight_black(), &ink(), mtm);
+    label(
+        &about,
+        "about.",
+        [MAIN, 30.0, RIGHT, 118.0],
+        58.0,
+        weight_black(),
+        &ink(),
+        mtm,
+    );
     build_about_page(target, &about, mtm);
 
     // Sidebar, added last so its navigation sits above the pages.
-    label(view, "clickity.", [24.0, 26.0, SIDEBAR - 16.0, 60.0], 24.0, weight_black(), &ink(), mtm);
+    label(
+        view,
+        "clickity.",
+        [24.0, 26.0, SIDEBAR - 16.0, 60.0],
+        24.0,
+        weight_black(),
+        &ink(),
+        mtm,
+    );
     line(view, [SIDEBAR, 0.0, SIDEBAR + 1.0, WIN_H], mtm);
     let mut nav = Vec::new();
     for (i, name) in ["general", "about"].iter().enumerate() {
         nav.push(nav_button(view, target, name, i, mtm));
     }
     *iv.nav.borrow_mut() = nav;
-    label(view, VERSION, [24.0, WIN_H - 52.0, SIDEBAR - 32.0, 34.0], 13.0, weight_regular(), &placeholder(), mtm);
+    label(
+        view,
+        VERSION,
+        [24.0, WIN_H - 52.0, SIDEBAR - 32.0, 34.0],
+        13.0,
+        weight_regular(),
+        &placeholder(),
+        mtm,
+    );
 
     window
 }
@@ -940,7 +1440,11 @@ fn accessibility_trusted_with_prompt() -> bool {
             ProtocolObject::from_ref(&*key),
         )
     };
-    unsafe { AXIsProcessTrustedWithOptions(options.as_ref() as *const NSDictionary<NSString, NSNumber> as *const std::ffi::c_void) }
+    unsafe {
+        AXIsProcessTrustedWithOptions(
+            options.as_ref() as *const NSDictionary<NSString, NSNumber> as *const std::ffi::c_void
+        )
+    }
 }
 
 const BUNDLE_ID: &str = "tech.clickity.keyboard-sounds";
@@ -1015,7 +1519,12 @@ fn show_accessibility_alert(mtm: MainThreadMarker) {
 
 /// Sets up the menu-bar item and window, then runs the AppKit event loop.
 /// Must be called on the main thread; never returns.
-pub fn run_ui(tx: Sender<Msg>, keyboard: PackSlot, keyboard_error: Option<String>, mouse: PackSlot) -> ! {
+pub fn run_ui(
+    tx: Sender<Msg>,
+    keyboard: PackSlot,
+    keyboard_error: Option<String>,
+    mouse: PackSlot,
+) -> ! {
     let mtm = MainThreadMarker::new().expect("the macOS UI must run on the main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
