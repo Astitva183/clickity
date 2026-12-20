@@ -436,9 +436,13 @@ define_class!(
 
         #[unsafe(method(toggleStartup:))]
         fn toggle_startup(&self, _sender: Option<&AnyObject>) {
-            let on = switch_on(&self.ivars().startup_box);
+            // Both the window's switch and the menu-bar item send this, but
+            // only the switch flips its own state before the call. Flip the
+            // LaunchAgent itself, then make the switch show what is on disk.
+            let on = !launch_agent_on();
             let kb = self.ivars().keyboard.borrow().as_ref().map(|(p, _)| p.clone());
             set_launch_agent(on, kb.as_deref());
+            set_switch(&self.ivars().startup_box, launch_agent_on());
         }
 
         #[unsafe(method(toggleAutoUpdate:))]
