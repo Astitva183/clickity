@@ -748,5 +748,6 @@ pub fn run(
     gtk4::glib::source::unix_signal_add_local_once(libc::SIGTERM, move || app_term.quit());
     let app_int = app.clone();
     gtk4::glib::source::unix_signal_add_local_once(libc::SIGINT, move || app_int.quit());
-    let _ = app.run();
+    // linux::run already parsed argv; don't let GTK choke on --volume / --mouse.
+    let _ = app.run_with_args::<&str>(&[]);
 }
